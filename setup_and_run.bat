@@ -13,11 +13,8 @@ if errorlevel 1 (
   echo.
   echo Python was not found in PATH.
   echo.
-  echo [RU] Python не найден в PATH.
-  echo [RU] Скачайте Python 3.11+ с https://www.python.org/downloads/
-  echo [RU] и при установке отметьте "Add Python to PATH", затем запустите файл снова.
-  echo [EN] Install Python 3.11+ from https://www.python.org/downloads/
-  echo [EN] and tick "Add Python to PATH", then run this file again.
+  echo Please install Python 3.11+ from https://www.python.org/downloads/
+  echo and tick "Add Python to PATH" during setup, then run this file again.
   echo.
   pause
   exit /b 1
@@ -53,8 +50,12 @@ if "%NEED_DEPS%"=="1" (
 )
 
 echo.
-echo Starting English File Local Player at http://127.0.0.1:8765
-echo A browser window will open in 2 seconds. Close this window to stop the server.
+echo ============================================================
+echo   English File Local Player - RUNNING
+echo   URL: http://127.0.0.1:8765
+echo   Keep this window open while studying.
+echo   Close this window to stop the player.
+echo ============================================================
 echo.
 
 start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:8765'"

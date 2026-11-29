@@ -38,6 +38,24 @@ SCALE_MAX = 3.0
 DEFAULT_SCALE = 1.6
 JPEG_QUALITY = 85
 
+# --- on-the-fly watermark scrub (Gate 12 / 12B) ----------------------------
+# The library PDFs carry a "www.frenglish.ru" watermark in the extreme page
+# margin.  It is painted over *in memory* only, right before JPEG encoding, so
+# the PDF on disk is never modified.  Only hits inside the top/bottom 10% of the
+# page are touched, which makes it impossible to erase textbook text.
+#
+# The watermark is drawn in pieces by the PDF producer, so a single search for
+# the word "frenglish" can stop before the ".ru" tail (or start after the "www.").
+# Both query strings are searched and every hit is broadened horizontally by 45pt
+# to the left and 35pt to the right -- in page space, *before* the render scale --
+# so the whole "www.frenglish.ru" strip is always covered.
+WATERMARK_TEXT = "frenglish"     # primary query (kept for compatibility)
+WATERMARK_TEXTS = (WATERMARK_TEXT, "www.frenglish.ru")
+WATERMARK_MARGIN_RATIO = 0.10   # only the outer 10% bands of the page height
+WATERMARK_LEFT_PT = 45.0        # extra page-space coverage left of a hit
+WATERMARK_RIGHT_PT = 35.0       # extra page-space coverage right of a hit
+WATERMARK_PAD_PX = 4            # vertical padding (device px) so edges vanish too
+
 
 def _clamp_scale(scale) -> float:
     try:
@@ -109,6 +127,60 @@ def _placeholder_jpeg(page, scale: float) -> bytes:
     return pix.tobytes("jpeg", jpg_quality=JPEG_QUALITY)
 
 
+def _scrub_watermark(page, pix, scale: float) -> int:
+    """White-out the ``www.frenglish.ru`` watermark in the extreme margins.
+
+    Runs on the freshly rendered ``pix`` (never on the PDF file): every
+    "frenglish" / "www.frenglish.ru" hit that sits in the top or bottom 10% of
+    the page is broadened to a full-width strip and filled with pure white.
+    Returns the number of rectangles painted.
+
+    ``Page.search_for`` returns rectangles in the CropBox-normalised page space
+    (the same space as ``page.rect``, whose origin is ``(0, 0)`` even when the
+    raw ``page.cropbox`` starts at a non-zero ``x0``/``y0``).  The render matrix
+    maps that space to ``pix`` pixels by a plain ``scale`` factor, so the raw
+    CropBox origin is already accounted for via ``page.rect``.
+    """
+    rects = []
+    for text in WATERMARK_TEXTS:
+        try:
+            rects.extend(page.search_for(text))
+        except Exception:  # noqa: BLE001 - never let a scrub failure break a page
+            continue
+    if not rects:
+        return 0
+
+    page_rect = page.rect
+    origin_x = page_rect.x0                 # == crop.x0 - crop.x0, i.e. (0, 0)
+    origin_y = page_rect.y0
+    band = page_rect.height * WATERMARK_MARGIN_RATIO
+    top_limit = page_rect.y0 + band          # top 10% of the page
+    bottom_limit = page_rect.y1 - band       # bottom 10% of the page
+    left = WATERMARK_LEFT_PT
+    right = WATERMARK_RIGHT_PT
+    pad = WATERMARK_PAD_PX
+
+    painted = 0
+    for r in rects:
+        # Only the extreme top/bottom margin, so book text is never touched.
+        if not (r.y1 <= top_limit or r.y0 >= bottom_limit):
+            continue
+        # 45pt/35pt broaden in page space, then scale to device pixels.
+        x0 = int((r.x0 - left - origin_x) * scale)
+        y0 = int((r.y0 - origin_y) * scale) - pad
+        x1 = int((r.x1 + right - origin_x) * scale) + 1
+        y1 = int((r.y1 - origin_y) * scale) + pad + 1
+        x0 = max(0, min(x0, pix.width))
+        y0 = max(0, min(y0, pix.height))
+        x1 = max(0, min(x1, pix.width))
+        y1 = max(0, min(y1, pix.height))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        pix.set_rect(pymupdf.IRect(x0, y0, x1, y1), (255, 255, 255))
+        painted += 1
+    return painted
+
+
 def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> bytes:
     """Render one 1-based page to JPEG bytes.
 
@@ -138,6 +210,8 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
             pix = page.get_pixmap(
                 matrix=pymupdf.Matrix(scale, scale), alpha=False
             )
+            # Gate 12: erase the "www.frenglish.ru" watermark in memory only.
+            _scrub_watermark(page, pix, scale)
             data = pix.tobytes("jpeg", jpg_quality=JPEG_QUALITY)
         except Exception:
             # Broken image XObject etc. -- never fail the request, draw a

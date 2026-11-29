@@ -344,7 +344,26 @@ class PinBody(BaseModel):
 @app.get("/api/pins/{level_id}/{book}/{page}")
 def get_pins(level_id: str, book: str, page: int) -> dict:
     _validate_target(level_id, book)
+    # Gate 10B: the first pins request for a level imports the auto-detected
+    # default pins from ./src/default_pins.json into the regular ``pins`` table
+    # (idempotent, and it never duplicates a media id already on the page).
+    db.ensure_default_pins(level_id)
     return {"pins": db.list_pins(level_id, book, page)}
+
+
+@app.post("/api/pins/reset/{level_id}/{book}/{page}")
+def reset_pins(level_id: str, book: str, page: int) -> dict:
+    """Restore the auto-detected default pins of one page (Gate 10B)."""
+    _validate_target(level_id, book)
+    inserted = db.reset_default_pins(level_id, book, page)
+    return {
+        "reset": True,
+        "count": inserted,
+        "level_id": level_id,
+        "book": book,
+        "page": int(page),
+        "pins": db.list_pins(level_id, book, page),
+    }
 
 
 @app.post("/api/pins")
@@ -513,7 +532,9 @@ _BROWSE_SCRIPT = (
     "    root.attributes('-topmost', True)\n"
     "except Exception:\n"
     "    pass\n"
-    "path = filedialog.askdirectory(title='Select your English File 5th Edition folder')\n"
+    "root.lift()\n"
+    "root.focus_force()\n"
+    "path = filedialog.askdirectory(parent=root, title='Select your English File 5th Edition folder')\n"
     "print(path or '')\n"
 )
 
@@ -521,59 +542,86 @@ _BROWSE_SCRIPT = (
 # fall back to the PowerShell ``FolderBrowserDialog`` (single-threaded, UTF-8
 # console) so *Browse...* still works in the offline bundle and with Cyrillic
 # paths.  Cancelling the dialog prints nothing and exits 0.
+#
+# Gate 12: a 1x1, fully transparent, TopMost owner form is shown first so the
+# picker *always* pops up ABOVE the browser window instead of hiding behind it.
 _PS_BROWSE_SCRIPT = (
     "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
     "Add-Type -AssemblyName System.Windows.Forms\n"
+    "$owner = New-Object System.Windows.Forms.Form\n"
+    "$owner.TopMost = $true\n"
+    "$owner.StartPosition = 'CenterScreen'\n"
+    "$owner.Width = 1; $owner.Height = 1; $owner.Opacity = 0\n"
+    "$owner.ShowInTaskbar = $false\n"
+    "$owner.Show(); $owner.Activate()\n"
     "$d = New-Object System.Windows.Forms.FolderBrowserDialog\n"
     "$d.Description = 'Select English File 5th Edition root folder'\n"
     "$d.ShowNewFolderButton = $false\n"
-    "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
+    "$res = $d.ShowDialog($owner)\n"
+    "$owner.Close(); $owner.Dispose()\n"
+    "if ($res -eq [System.Windows.Forms.DialogResult]::OK) "
     "{ Write-Output $d.SelectedPath }\n"
 )
 
 
-def _run_picker(argv) -> tuple[bool, str | None]:
-    """Run a folder-picker command and return ``(ok, chosen_path)``.
+def _run_picker(argv) -> tuple[bool, str | None, bool]:
+    """Run a folder-picker command and return ``(ok, chosen_path, timed_out)``.
 
     ``ok`` is True when the helper ran to completion (even if the user
     cancelled, in which case ``chosen_path`` is None).  ``ok`` is False when the
     helper could not start or exited non-zero (e.g. ``tkinter`` missing), which
-    lets the caller try the next backend.
+    lets the caller try the next backend.  ``timed_out`` is True when the picker
+    outlived ``timeout`` seconds; the child is then killed so it can never hang
+    the request thread.
     """
     try:
         proc = subprocess.run(
             argv,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=300,
+            # Gate 12: never let a stuck dialog freeze the endpoint forever.
+            timeout=120,
             # Gate 7/8: force UTF-8 in the child so a Cyrillic folder path is not
             # mangled by a cp1251 system locale.
             env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
         )
+    except subprocess.TimeoutExpired:
+        # ``subprocess.run`` kills the child and reaps it before raising, so the
+        # stuck dialog process is already gone here — the endpoint just reports
+        # the timeout instead of hanging.
+        return False, None, True
     except (OSError, subprocess.SubprocessError):
-        return False, None
+        return False, None, False
     if proc.returncode != 0:
-        return False, None
+        return False, None, False
     lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
     chosen = lines[-1] if lines else ""
-    return True, (chosen or None)
+    return True, (chosen or None), False
 
 
 @app.post("/api/setup/browse")
 def setup_browse() -> dict:
     """Open the OS folder picker in a short-lived subprocess (best effort).
 
+    Declared as a plain synchronous ``def`` on purpose: FastAPI then runs it in
+    the threadpool, so the blocking ``subprocess.run`` can NEVER stall the async
+    event loop (i.e. the website keeps responding while the dialog is open).
+
     Gate 8: try ``tkinter`` first (as before); the portable embeddable runtime
     has no ``tkinter``, so on Windows fall back to the PowerShell
     ``FolderBrowserDialog``.
     """
-    ok, chosen = _run_picker([sys.executable, "-c", _BROWSE_SCRIPT])
+    ok, chosen, timed_out = _run_picker([sys.executable, "-c", _BROWSE_SCRIPT])
+    if timed_out:
+        return {"path": None, "supported": True, "error": "timeout"}
     if ok:
         return {"path": chosen, "supported": True}
 
     if sys.platform == "win32":
-        ok, chosen = _run_picker(
+        ok, chosen, timed_out = _run_picker(
             ["powershell", "-NoProfile", "-STA", "-Command", _PS_BROWSE_SCRIPT]
         )
+        if timed_out:
+            return {"path": None, "supported": True, "error": "timeout"}
         if ok:
             return {"path": chosen, "supported": True}
 

@@ -671,11 +671,25 @@ function nudgeZoom(delta) {
 function isPinning() { return !!pendingPin; }
 function currentTool() { return state.tool; }
 
+// UX fix: the cursor shape lives on #viewer as a single tool-* class (see
+// styles.css); pin placement temporarily overrides it with tool-pin.
+const TOOL_CURSOR_CLASSES = [
+  "tool-cursor", "tool-pen", "tool-highlighter", "tool-eraser", "tool-text", "tool-pin",
+];
+
+function syncToolCursor() {
+  const wanted = pendingPin ? "tool-pin" : `tool-${state.tool}`;
+  for (const cls of TOOL_CURSOR_CLASSES) {
+    el.viewer.classList.toggle(cls, cls === wanted);
+  }
+}
+
 function setTool(tool) {
   state.tool = tool;
   for (const a of annos) a.setTool(tool);
   el.viewer.classList.toggle("text-mode", tool === "text");
   syncToolButtons();
+  syncToolCursor();
   if (tool !== "cursor") finishAllTextEditing(false);
   if (pendingPin && tool !== "cursor") cancelPin();
   saveLocal();
@@ -704,7 +718,8 @@ function compactVideoLabel(v) {
 }
 
 async function onPinActivate(pin) {
-  if (state.tool !== "cursor" || isPinning()) return;
+  // UX fix: a pin click plays its media with ANY tool selected (the badge
+  // stops propagation on pointerdown, so no stroke/text box is created).
   if (pin.media_type === "audio") {
     const a = audioById.get(pin.media_id);
     if (a) playAudio(a);
@@ -725,11 +740,13 @@ function startPinPlacement(mediaType, mediaId, label) {
   // FSM: entering pin mode resets any drawing/text tool and disables the svg
   state.tool = "cursor";
   for (const a of annos) a.setTool("cursor");
+  el.viewer.classList.toggle("text-mode", false);
   syncToolButtons();
   pendingPin = { media_type: mediaType, media_id: mediaId, label };
   el.pinHint.classList.remove("hidden");
   el.pinHint.textContent = `Click on page to place pin [${label}] — Esc to cancel`;
   el.viewer.classList.add("pinning");
+  syncToolCursor();
 }
 
 function cancelPin() {
@@ -737,6 +754,7 @@ function cancelPin() {
   pendingPin = null;
   el.pinHint.classList.add("hidden");
   el.viewer.classList.remove("pinning");
+  syncToolCursor();
   return true;
 }
 
@@ -1505,21 +1523,28 @@ function closeSetup() {
 async function setupBrowse() {
   showSetupError("");
   el.setupBrowse.disabled = true;
-  const old = el.setupBrowse.textContent;
+  // Gate 12: the finally block always restores the label to "Browse...".
   el.setupBrowse.textContent = "Opening…";
   try {
-    const res = await fetch("/api/setup/browse", { method: "POST" });
+    const res = await fetch("/api/setup/browse", {
+      method: "POST",
+      // Gate 12: never let the button stick in "Opening..." forever.
+      signal: AbortSignal.timeout(125000),
+    });
     const data = res.ok ? await res.json() : null;
     if (data && data.path) {
       el.setupPath.value = data.path;
+    } else if (data && data.error === "timeout") {
+      showSetupError("The folder picker timed out. Please try again, or paste the folder path manually.");
     } else if (data && !data.supported) {
       showSetupError("The native folder picker is unavailable in this environment — paste the folder path manually.");
     }
   } catch (e) {
     showSetupError("Could not open the folder picker: " + e.message);
   } finally {
+    // Gate 12: the button ALWAYS returns to a usable state.
     el.setupBrowse.disabled = false;
-    el.setupBrowse.textContent = old;
+    el.setupBrowse.textContent = "Browse...";
   }
 }
 
@@ -1899,6 +1924,7 @@ async function init() {
   el.splitToggle.classList.toggle("active", state.splitActive);
   el.splitHandle.classList.toggle("hidden", !state.splitActive);
   el.viewer.classList.toggle("text-mode", state.tool === "text");
+  syncToolCursor();
   applySidebarWidth();
   applySplitRatio();
   syncSplitZoomButtons();

@@ -317,13 +317,15 @@ export class PageAnnotations {
       del.addEventListener("click", (e) => { e.stopPropagation(); this.onPinDelete(pin); });
       badge.appendChild(del);
 
-      // Gate 6B #5: drag a pin in Cursor mode (3px threshold keeps a click a
-      // click).  Position is persisted on pointerup via PUT /api/pins/{id}.
+      // UX fix: a pin is always clickable, whatever tool is active.  The
+      // pointerdown is stopped before the mode check so the page under the pin
+      // never starts a stroke or a text box; dragging (>= 3px) is armed only in
+      // Cursor (V) mode.  A click shorter than 3px always plays the media.
       let drag = null;
       badge.addEventListener("pointerdown", (e) => {
         if (e.button != null && e.button !== 0) return;
-        if (this.getMode() !== "cursor") return;
         e.stopPropagation();
+        if (this.getMode() !== "cursor") return;
         drag = { id: e.pointerId, x: e.clientX, y: e.clientY, bx: pin.x, by: pin.y, moved: false };
         badge.classList.add("pin-dragging");
         if (badge.setPointerCapture) {

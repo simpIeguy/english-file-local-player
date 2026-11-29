@@ -1,4 +1,4 @@
-"""Gate 8: build the standalone, offline Windows 64-bit portable bundle.
+"""Gate 8/11: build the portable bundles (Windows x64 + light Mac/Linux).
 
 Run with the project virtual environment::
 
@@ -6,17 +6,23 @@ Run with the project virtual environment::
 
 It produces::
 
-    dist/EF_Local_Player/                         (clean staging folder)
-    dist/EF_Local_Player_v1.1_Win64_Portable.zip  (ready to ship)
+    dist/EF_Local_Player/                          (Windows staging folder)
+    dist/EF_Local_Player_v1.2_Win64_Portable.zip   (ready to ship, Windows)
+    dist/EF_Local_Player_Mac_Linux/                (light staging folder)
+    dist/EF_Local_Player_v1.2_Mac_Linux.zip        (source-only, macOS/Linux)
 
-The bundle embeds the official CPython 3.14.2 *embeddable* distribution plus the
-project's dependencies installed into ``runtime/Lib/site-packages``, so it runs
-by double-clicking ``Start_EF_Player.bat`` on a 64-bit Windows machine with **no
-Python and no internet**.  The copyrighted library (``./data``) is never
-included: it is created empty on the user's first run.
+The Windows bundle embeds the official CPython 3.14.2 *embeddable* distribution
+plus the project's dependencies installed into ``runtime/Lib/site-packages``, so
+it runs by double-clicking ``Start_EF_Player.bat`` on a 64-bit Windows machine
+with **no Python and no internet**.
 
-Nothing outside the project workspace is touched; ``SOURCE_ROOT`` stays strictly
-read-only.
+The light Mac/Linux bundle carries **no runtime**: it is just the source tree
+(``src/``, ``web/``), ``requirements.txt`` and the launcher scripts, so the user
+runs ``sh setup_and_run.sh`` with their own Python 3.11+.
+
+The copyrighted library (``./data``) is never included: it is created empty on
+the user's first run.  Nothing outside the project workspace is touched;
+``SOURCE_ROOT`` stays strictly read-only.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -47,16 +54,31 @@ DIST = PROJECT_ROOT / "dist"
 BUNDLE = DIST / "EF_Local_Player"
 RUNTIME = BUNDLE / "runtime"
 SITE_PACKAGES = RUNTIME / "Lib" / "site-packages"
-ZIP_PATH = DIST / "EF_Local_Player_v1.1_Win64_Portable.zip"
+ZIP_PATH = DIST / "EF_Local_Player_v1.2_Win64_Portable.zip"
+
+# Gate 11: the light, source-only macOS/Linux archive.
+LIGHT_BUNDLE = DIST / "EF_Local_Player_Mac_Linux"
+LIGHT_ZIP = DIST / "EF_Local_Player_v1.2_Mac_Linux.zip"
 
 REQUIREMENTS = PROJECT_ROOT / "requirements.txt"
 
-# Only these clean, redistributable, code-only items go into the bundle.
+# Only these clean, redistributable, code-only items go into the Windows bundle.
 COPY_ITEMS = [
     ("dir", "src"),
     ("dir", "web"),
     ("file", "README.md"),
 ]
+
+# Gate 11: exactly what the light macOS/Linux archive carries.
+LIGHT_DIR_ITEMS = ("src", "web")
+LIGHT_ROOT_FILES = ("requirements.txt", "setup_and_run.sh", "setup_and_run.bat",
+                    "README.md", "LICENSE")
+# The auto-pin data files normally ride inside src/; the Gate 11 spec also lists
+# them explicitly, so they are additionally copied to the archive root.
+LIGHT_SHARED_JSON = ("default_pins.json", "default_offsets.json")
+
+EXEC_MODE = 0o755   # setup_and_run.sh must be executable inside the ZIP
+FILE_MODE = 0o644
 
 SKIP_DIR_NAMES = {"__pycache__", "tests", "test", "test_data", "testdata"}
 SKIP_SUFFIXES = {".pyc", ".pyo"}
@@ -100,10 +122,10 @@ if not errorlevel 1 (
 )
 
 echo ============================================================
-echo   English File Local Player \u2014 \u0417\u0410\u041f\u0423\u0429\u0415\u041d / RUNNING
-echo   \u0410\u0434\u0440\u0435\u0441 / URL: http://127.0.0.1:8765
-echo   \u041d\u0435 \u0437\u0430\u043a\u0440\u044b\u0432\u0430\u0439\u0442\u0435 \u044d\u0442\u043e \u043e\u043a\u043d\u043e, \u043f\u043e\u043a\u0430 \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442\u0435 \u0441 \u0443\u0447\u0435\u0431\u043d\u0438\u043a\u043e\u043c.
-echo   \u0427\u0442\u043e\u0431\u044b \u0432\u044b\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043f\u043b\u0435\u0435\u0440 \u2014 \u043f\u0440\u043e\u0441\u0442\u043e \u0437\u0430\u043a\u0440\u043e\u0439\u0442\u0435 \u044d\u0442\u043e \u043e\u043a\u043d\u043e.
+echo   English File Local Player - RUNNING
+echo   URL: http://127.0.0.1:8765
+echo   Keep this window open while studying.
+echo   Close this window to stop the player.
 echo ============================================================
 echo.
 
@@ -114,7 +136,7 @@ rem -- Run the server in the foreground; close this window to stop it. -----
 ".\\runtime\\python.exe" -m uvicorn src.server:app --host 127.0.0.1 --port 8765 --log-level warning
 
 echo.
-echo Server stopped. / \u0421\u0435\u0440\u0432\u0435\u0440 \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d.
+echo Server stopped.
 endlocal
 """
 
@@ -237,6 +259,24 @@ def copy_project() -> list[str]:
     return copied
 
 
+def verify_default_pins(bundle: Path) -> None:
+    """Gate 10B/10C: the auto-pin data files must ship inside the bundle."""
+    missing = []
+    for name in ("default_pins.json", "default_offsets.json"):
+        source = PROJECT_ROOT / "src" / name
+        bundled = bundle / "src" / name
+        if bundled.is_file():
+            log(f"  verified      : src/{name} "
+                f"({bundled.stat().st_size} bytes)")
+        elif source.is_file():
+            missing.append(name)
+        else:
+            log(f"  note          : src/{name} is absent in the source tree")
+    if missing:
+        raise SystemExit(
+            "not copied into the bundle: " + ", ".join("src/" + n for n in missing))
+
+
 def write_launcher() -> None:
     bat = BUNDLE / LAUNCHER_NAME
     # UTF-8 without BOM, CRLF line endings (chcp 65001 inside the script).
@@ -253,6 +293,67 @@ def make_zip() -> Path:
                 zf.write(p, p.relative_to(DIST).as_posix())
     log(f"  wrote         : {ZIP_PATH.relative_to(PROJECT_ROOT)}")
     return ZIP_PATH
+
+
+def _stage_light_bundle() -> None:
+    """Copy only the source items the macOS/Linux archive needs (no runtime)."""
+    if LIGHT_BUNDLE.exists():
+        shutil.rmtree(LIGHT_BUNDLE)
+    LIGHT_BUNDLE.mkdir(parents=True)
+
+    for name in LIGHT_DIR_ITEMS:
+        src = PROJECT_ROOT / name
+        if not src.is_dir():
+            raise SystemExit(f"missing project folder: {src}")
+        shutil.copytree(
+            src, LIGHT_BUNDLE / name,
+            ignore=shutil.ignore_patterns(*SKIP_DIR_NAMES, "*.pyc", "*.pyo"),
+        )
+        log(f"  copied        : {name}/")
+
+    for name in LIGHT_ROOT_FILES:
+        src = PROJECT_ROOT / name
+        if not src.is_file():
+            raise SystemExit(f"missing project file: {src}")
+        shutil.copy2(src, LIGHT_BUNDLE / name)
+        log(f"  copied        : {name}")
+
+    for name in LIGHT_SHARED_JSON:
+        src = PROJECT_ROOT / "src" / name
+        if src.is_file():
+            shutil.copy2(src, LIGHT_BUNDLE / name)
+            log(f"  copied        : {name}  (from src/)")
+        else:
+            log(f"  note          : src/{name} is absent in the source tree")
+
+
+def _write_zip_member(zf: zipfile.ZipFile, path: Path, arcname: str, mode: int) -> None:
+    """Add one file with an explicit POSIX mode (so .sh keeps +x)."""
+    info = zipfile.ZipInfo(arcname, date_time=time.localtime(path.stat().st_mtime)[:6])
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = (mode & 0xFFFF) << 16
+    zf.writestr(info, path.read_bytes())
+
+
+def make_light_zip() -> Path:
+    """Gate 11: pack the light macOS/Linux source archive, +x on the launcher."""
+    if LIGHT_ZIP.exists():
+        LIGHT_ZIP.unlink()
+    with zipfile.ZipFile(LIGHT_ZIP, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for p in sorted(LIGHT_BUNDLE.rglob("*")):
+            if not p.is_file():
+                continue
+            arc = p.relative_to(DIST).as_posix()
+            mode = EXEC_MODE if p.name == "setup_and_run.sh" else FILE_MODE
+            _write_zip_member(zf, p, arc, mode)
+    log(f"  wrote         : {LIGHT_ZIP.relative_to(PROJECT_ROOT)}")
+    return LIGHT_ZIP
+
+
+def build_light_bundle() -> Path:
+    """Stage and zip the light macOS/Linux archive.  Returns the ZIP path."""
+    _stage_light_bundle()
+    return make_light_zip()
 
 
 def main() -> int:
@@ -282,20 +383,27 @@ def main() -> int:
 
     log("4) Copy clean project files (src/, web/, README.md)")
     copied = copy_project()
+    verify_default_pins(BUNDLE)
     write_launcher()
     log("")
 
-    log("5) Package the ZIP")
+    log("5) Package the Windows ZIP")
     zip_path = make_zip()
+    log("")
+
+    log("6) Package the light macOS/Linux ZIP (source only, no runtime)")
+    light_zip = build_light_bundle()
     log("")
 
     bundle_bytes = dir_size(BUNDLE)
     zip_bytes = zip_path.stat().st_size
+    light_bytes = light_zip.stat().st_size
     log("=" * 78)
     log(f"source        : {DOWNLOAD_SRC}")
     log(f"project items : {', '.join(copied)}")
     log(f"staged folder : {BUNDLE}   ({human_mb(bundle_bytes)}, {sum(1 for _ in BUNDLE.rglob('*') if _.is_file())} files)")
     log(f"portable zip  : {zip_path.name}   ({human_mb(zip_bytes)})")
+    log(f"light zip     : {light_zip.name}   ({human_mb(light_bytes)})")
     log("=" * 78)
     return 0
 
