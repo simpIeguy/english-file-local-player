@@ -1,0 +1,664 @@
+"""Gate 4A: FastAPI app for the English File local player.
+
+Adds SQLite-backed user state (per-book last page + calibration offset),
+SVG annotation strokes and media click-pins on top of the Gate 3 renderer.
+
+Everything the API exposes from ``SOURCE_ROOT`` is validated with
+``Path.resolve().is_relative_to(SOURCE_ROOT.resolve())`` first, so no request
+can escape the strictly read-only source tree.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+try:  # works with `python -m uvicorn src.server:app`
+    from .config import DATA_DIR, MANIFESTS_DIR, get_source_root, set_source_root
+    from .textutil import clean_readable_text
+    from . import db, pdf_renderer
+except ImportError:  # pragma: no cover - fallback for direct execution
+    from config import DATA_DIR, MANIFESTS_DIR, get_source_root, set_source_root  # type: ignore
+    from textutil import clean_readable_text  # type: ignore
+    import db  # type: ignore
+    import pdf_renderer  # type: ignore
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = PROJECT_ROOT / "web"
+USER_CONFIG_PATH = PROJECT_ROOT / "data" / "user_config.json"
+
+_override_db = os.environ.get("EF_STATE_DB")
+STATE_DB_PATH = Path(_override_db) if _override_db else (PROJECT_ROOT / "data" / "user_state.db")
+
+MEDIA_TYPES = {"mp3": "audio/mpeg", "mp4": "video/mp4"}
+BOOK_KEYS = ("sb", "wb", "tg")
+MEDIA_KINDS = ("audio", "video")
+
+# Open the state database and migrate any Gate 3 offsets once at import time.
+db.connect(STATE_DB_PATH)
+db.migrate_offsets_from_config(USER_CONFIG_PATH)
+
+# --- background indexing state (Gate 6) ------------------------------------
+_index_lock = threading.RLock()
+_index_state = {
+    "indexing": False,
+    "current": 0,
+    "total": 0,
+    "level": "",
+    "message": "",
+    "last_error": None,
+}
+
+
+# ---------------------------------------------------------------------------
+# Path helpers (all reads stay inside SOURCE_ROOT)
+# ---------------------------------------------------------------------------
+def _abs(path) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else (PROJECT_ROOT / p)
+
+
+def _source_root() -> Path | None:
+    """Resolved library root, or ``None`` while it is not configured."""
+    root = get_source_root()
+    return root.resolve() if root is not None else None
+
+
+def _require_source_root() -> Path:
+    root = _source_root()
+    if root is None:
+        raise HTTPException(status_code=409, detail="library folder is not configured")
+    return root
+
+
+def _safe_source_path(rel_path: str) -> Path:
+    """Resolve ``rel_path`` against the library root, rejecting escapes."""
+    root = _require_source_root()
+    candidate = (root / rel_path).resolve()
+    if not candidate.is_relative_to(root):
+        raise HTTPException(status_code=400, detail="path outside source root")
+    if not candidate.is_file():
+        raise HTTPException(status_code=404, detail="file not found")
+    return candidate
+
+
+# ---------------------------------------------------------------------------
+# Manifest access
+# ---------------------------------------------------------------------------
+def _manifest_path(level_id: str) -> Path:
+    manifests = _abs(MANIFESTS_DIR)
+    if level_id != os.path.basename(level_id) or level_id in (".", ".."):
+        raise HTTPException(status_code=400, detail="invalid level id")
+    return manifests / ("%s.json" % level_id)
+
+
+def _load_manifest(level_id: str) -> dict:
+    path = _manifest_path(level_id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="level not found")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # pragma: no cover - defensive
+        raise HTTPException(status_code=500, detail="manifest unreadable") from exc
+
+
+def _validate_target(level_id: str, book: str) -> None:
+    if book not in BOOK_KEYS:
+        raise HTTPException(status_code=400, detail="unknown book")
+    _load_manifest(level_id)  # 404 when the level does not exist
+
+
+def _decorate_units(manifest: dict, sb_offset) -> list:
+    """Fill every unit's ``sb_page_start``.
+
+    A calibrated ``sb_offset`` plus the TG-derived ``sb_printed_page_hint``
+    wins when both are present; otherwise the manifest value is preserved
+    (levels 01..04 carry an exact TOC-derived PDF page there) instead of being
+    nulled.  ``wb_page_start`` always survives untouched via the dict copy.
+    """
+    units = []
+    for unit in manifest.get("units", []):
+        item = dict(unit)
+        hint = unit.get("sb_printed_page_hint")
+        if sb_offset is not None and hint is not None:
+            item["sb_page_start"] = int(hint) + int(sb_offset)
+        else:
+            item["sb_page_start"] = unit.get("sb_page_start")
+        units.append(item)
+    return units
+
+
+def _clean_unit(unit: dict) -> dict:
+    item = dict(unit)
+    for key in ("title", "sb_answer_key", "wb_answer_key"):
+        if key in item and isinstance(item[key], str):
+            item[key] = clean_readable_text(item[key])
+    return item
+
+
+# ---------------------------------------------------------------------------
+# App
+# ---------------------------------------------------------------------------
+app = FastAPI(title="English File Local Player", version="1.1")
+
+if WEB_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<rect width="32" height="32" rx="7" fill="#2d6fd0"/>'
+    '<text x="16" y="22" font-family="Segoe UI,Arial" font-size="15" '
+    'font-weight="700" fill="#ffffff" text-anchor="middle">EF</text></svg>'
+)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    index_file = WEB_DIR / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(status_code=500, detail="web/index.html not found")
+    return HTMLResponse(index_file.read_text(encoding="utf-8"))
+
+
+@app.get("/api/levels")
+def list_levels() -> list:
+    manifests = _abs(MANIFESTS_DIR)
+    levels = []
+    if manifests.is_dir():
+        for path in sorted(manifests.glob("*.json")):
+            try:
+                m = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            levels.append(
+                {
+                    "level_id": m.get("level_id", path.stem),
+                    "display_name": m.get("display_name", path.stem),
+                    "folder_name": m.get("folder_name"),
+                    "books": m.get("books", {}),
+                    "counts": {
+                        "units": len(m.get("units", [])),
+                        "audio": len(m.get("audio", [])),
+                        "video": len(m.get("video", [])),
+                    },
+                }
+            )
+    levels.sort(key=lambda x: x["level_id"])
+    return levels
+
+
+@app.get("/api/levels/{level_id}")
+def get_level(level_id: str) -> dict:
+    manifest = _load_manifest(level_id)
+    book_state = db.get_level_book_state(level_id)
+    sb_offset = book_state["sb"]["page_offset"]
+
+    result = dict(manifest)
+    result["units"] = [_clean_unit(u) for u in _decorate_units(manifest, sb_offset)]
+    result["audio"] = [
+        {**a, "transcript": clean_readable_text(a.get("transcript"))}
+        for a in manifest.get("audio", [])
+    ]
+    result["book_state"] = book_state
+    result["offsets"] = {
+        b: st["page_offset"] for b, st in book_state.items() if st["page_offset"] is not None
+    }
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Per-book page state
+# ---------------------------------------------------------------------------
+class LastPageBody(BaseModel):
+    last_page: int
+
+
+@app.put("/api/state/{level_id}/{book}/page")
+def put_last_page(level_id: str, book: str, body: LastPageBody) -> dict:
+    _validate_target(level_id, book)
+    page = max(1, int(body.last_page))
+    state = db.set_last_page(level_id, book, page)
+    return {"level_id": level_id, "book": book, **(state or {"last_page": page, "page_offset": None})}
+
+
+# ---------------------------------------------------------------------------
+# Calibration
+# ---------------------------------------------------------------------------
+class CalibrateBody(BaseModel):
+    book: str = "sb"
+    unit_id: str
+    pdf_page: int
+
+
+@app.post("/api/levels/{level_id}/calibrate")
+def calibrate(level_id: str, body: CalibrateBody) -> dict:
+    if body.book not in BOOK_KEYS:
+        raise HTTPException(status_code=400, detail="unknown book")
+    manifest = _load_manifest(level_id)
+    unit = next(
+        (u for u in manifest.get("units", []) if u.get("unit_id") == body.unit_id),
+        None,
+    )
+    if unit is None:
+        raise HTTPException(status_code=404, detail="unit not found")
+    hint = unit.get("sb_printed_page_hint")
+    if hint is None:
+        raise HTTPException(status_code=400, detail="unit has no printed page hint")
+
+    offset = int(body.pdf_page) - int(hint)
+    db.set_page_offset(level_id, body.book, offset)
+
+    book_state = db.get_level_book_state(level_id)
+    return {
+        "level_id": level_id,
+        "book": body.book,
+        "unit_id": body.unit_id,
+        "pdf_page": int(body.pdf_page),
+        "printed_page_hint": int(hint),
+        "offset": offset,
+        "book_state": book_state,
+        "units": [
+            _clean_unit(u)
+            for u in _decorate_units(manifest, book_state["sb"]["page_offset"])
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Page rendering
+# ---------------------------------------------------------------------------
+@app.get("/api/levels/{level_id}/books/{book}/page/{page_num}")
+def book_page(
+    level_id: str,
+    book: str,
+    page_num: int,
+    scale: float = Query(default=pdf_renderer.DEFAULT_SCALE),
+) -> Response:
+    if book not in BOOK_KEYS:
+        raise HTTPException(status_code=400, detail="unknown book")
+    manifest = _load_manifest(level_id)
+    info = (manifest.get("books") or {}).get(book)
+    if not info or not info.get("rel_path"):
+        raise HTTPException(status_code=404, detail="book not available")
+    pdf_path = _safe_source_path(info["rel_path"])
+    try:
+        data = pdf_renderer.render_page_jpeg(pdf_path, page_num, scale)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# SVG annotations
+# ---------------------------------------------------------------------------
+class StrokesBody(BaseModel):
+    strokes: list
+
+
+@app.get("/api/annotations/{level_id}/{book}/{page}")
+def get_annotations(level_id: str, book: str, page: int) -> dict:
+    _validate_target(level_id, book)
+    return {"strokes": db.get_strokes(level_id, book, page)}
+
+
+@app.put("/api/annotations/{level_id}/{book}/{page}")
+def put_annotations(level_id: str, book: str, page: int, body: StrokesBody) -> dict:
+    _validate_target(level_id, book)
+    count = db.set_strokes(level_id, book, page, body.strokes)
+    return {"ok": True, "count": count, "strokes": body.strokes}
+
+
+# ---------------------------------------------------------------------------
+# Click-pins
+# ---------------------------------------------------------------------------
+class PinBody(BaseModel):
+    level_id: str
+    book: str
+    page: int
+    x: float
+    y: float
+    media_type: str
+    media_id: str
+    label: str | None = None
+
+
+@app.get("/api/pins/{level_id}/{book}/{page}")
+def get_pins(level_id: str, book: str, page: int) -> dict:
+    _validate_target(level_id, book)
+    return {"pins": db.list_pins(level_id, book, page)}
+
+
+@app.post("/api/pins")
+def post_pin(body: PinBody) -> dict:
+    _validate_target(body.level_id, body.book)
+    if body.media_type not in MEDIA_KINDS:
+        raise HTTPException(status_code=400, detail="media_type must be 'audio' or 'video'")
+    x = min(1.0, max(0.0, float(body.x)))
+    y = min(1.0, max(0.0, float(body.y)))
+    return db.create_pin(
+        body.level_id, body.book, body.page, x, y,
+        body.media_type, body.media_id, body.label,
+    )
+
+
+@app.delete("/api/pins/{pin_id}")
+def delete_pin(pin_id: int) -> dict:
+    if not db.delete_pin(pin_id):
+        raise HTTPException(status_code=404, detail="pin not found")
+    return {"deleted": True, "id": pin_id}
+
+
+class PinMoveBody(BaseModel):
+    x: float
+    y: float
+
+
+@app.put("/api/pins/{pin_id}")
+def move_pin(pin_id: int, body: PinMoveBody) -> dict:
+    """Drag a pin to a new page-relative position (Gate 6B #5)."""
+    updated = db.update_pin(pin_id, body.x, body.y)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="pin not found")
+    return updated
+
+
+# ---------------------------------------------------------------------------
+# Text boxes (typed answers placed directly on a page)
+# ---------------------------------------------------------------------------
+FONT_SIZES = ("S", "M", "L")
+
+
+class TextBoxCreate(BaseModel):
+    level_id: str
+    book: str
+    page: int
+    x: float
+    y: float
+    text: str = ""
+    color: str | None = None
+    font_size: str | None = None
+
+
+class TextBoxUpdate(BaseModel):
+    x: float
+    y: float
+    text: str = ""
+    color: str | None = None
+    font_size: str | None = None
+
+
+def _valid_font_size(value):
+    if value is None:
+        return None
+    return value if value in FONT_SIZES else "M"
+
+
+@app.get("/api/textboxes/{level_id}/{book}/{page}")
+def get_text_boxes(level_id: str, book: str, page: int) -> dict:
+    _validate_target(level_id, book)
+    return {"textboxes": db.list_text_boxes(level_id, book, page)}
+
+
+@app.post("/api/textboxes")
+def post_text_box(body: TextBoxCreate) -> dict:
+    _validate_target(body.level_id, body.book)
+    return db.create_text_box(
+        body.level_id, body.book, body.page,
+        min(1.0, max(0.0, float(body.x))),
+        min(1.0, max(0.0, float(body.y))),
+        body.text or "",
+        body.color,
+        _valid_font_size(body.font_size),
+    )
+
+
+@app.put("/api/textboxes/{box_id}")
+def put_text_box(box_id: int, body: TextBoxUpdate) -> dict:
+    box = db.get_text_box(box_id)
+    if box is None:
+        raise HTTPException(status_code=404, detail="text box not found")
+    _validate_target(box["level_id"], box["book"])
+    updated = db.update_text_box(
+        box_id,
+        min(1.0, max(0.0, float(body.x))),
+        min(1.0, max(0.0, float(body.y))),
+        body.text or "",
+        body.color,
+        _valid_font_size(body.font_size),
+    )
+    if updated is None:  # pragma: no cover - race
+        raise HTTPException(status_code=404, detail="text box not found")
+    return updated
+
+
+@app.delete("/api/textboxes/{box_id}")
+def delete_text_box(box_id: int) -> dict:
+    if not db.delete_text_box(box_id):
+        raise HTTPException(status_code=404, detail="text box not found")
+    return {"deleted": True, "id": box_id}
+
+
+@app.delete("/api/textboxes/{level_id}/{book}/{page}")
+def delete_text_boxes_page(level_id: str, book: str, page: int) -> dict:
+    """Clear every text box on a page (Gate 6B #4: Clear Page)."""
+    _validate_target(level_id, book)
+    count = db.delete_text_boxes_page(level_id, book, page)
+    return {"deleted": count, "level_id": level_id, "book": book, "page": int(page)}
+
+
+# ---------------------------------------------------------------------------
+# Library setup (Gate 6) — choose the folder + index it in the background
+# ---------------------------------------------------------------------------
+def _manifest_count() -> int:
+    d = _abs(MANIFESTS_DIR)
+    if not d.is_dir():
+        return 0
+    return sum(1 for _ in d.glob("*.json"))
+
+
+def _progress_payload() -> dict:
+    with _index_lock:
+        return {
+            "current": _index_state["current"],
+            "total": _index_state["total"],
+            "level": _index_state["level"],
+            "message": _index_state["message"],
+        }
+
+
+@app.get("/api/setup/status")
+def setup_status() -> dict:
+    root = _source_root()
+    # Gate 7: one atomic snapshot of the shared state so a background indexer
+    # can never be observed half-updated (``_index_lock`` is re-entrant).
+    with _index_lock:
+        indexing = bool(_index_state["indexing"])
+        last_error = _index_state["last_error"]
+        progress = _progress_payload()
+    return {
+        "source_root": str(root) if root is not None else None,
+        "source_valid": bool(root is not None and root.is_dir()),
+        "manifest_count": _manifest_count(),
+        "indexing": indexing,
+        "progress": progress,
+        "last_error": last_error,
+    }
+
+
+_BROWSE_SCRIPT = (
+    "import tkinter as tk\n"
+    "from tkinter import filedialog\n"
+    "root = tk.Tk()\n"
+    "root.withdraw()\n"
+    "try:\n"
+    "    root.attributes('-topmost', True)\n"
+    "except Exception:\n"
+    "    pass\n"
+    "path = filedialog.askdirectory(title='Select your English File 5th Edition folder')\n"
+    "print(path or '')\n"
+)
+
+# Gate 8: the portable/embeddable Python ships without ``tkinter``.  On Windows
+# fall back to the PowerShell ``FolderBrowserDialog`` (single-threaded, UTF-8
+# console) so *Browse...* still works in the offline bundle and with Cyrillic
+# paths.  Cancelling the dialog prints nothing and exits 0.
+_PS_BROWSE_SCRIPT = (
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+    "Add-Type -AssemblyName System.Windows.Forms\n"
+    "$d = New-Object System.Windows.Forms.FolderBrowserDialog\n"
+    "$d.Description = 'Select English File 5th Edition root folder'\n"
+    "$d.ShowNewFolderButton = $false\n"
+    "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
+    "{ Write-Output $d.SelectedPath }\n"
+)
+
+
+def _run_picker(argv) -> tuple[bool, str | None]:
+    """Run a folder-picker command and return ``(ok, chosen_path)``.
+
+    ``ok`` is True when the helper ran to completion (even if the user
+    cancelled, in which case ``chosen_path`` is None).  ``ok`` is False when the
+    helper could not start or exited non-zero (e.g. ``tkinter`` missing), which
+    lets the caller try the next backend.
+    """
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=300,
+            # Gate 7/8: force UTF-8 in the child so a Cyrillic folder path is not
+            # mangled by a cp1251 system locale.
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, None
+    if proc.returncode != 0:
+        return False, None
+    lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+    chosen = lines[-1] if lines else ""
+    return True, (chosen or None)
+
+
+@app.post("/api/setup/browse")
+def setup_browse() -> dict:
+    """Open the OS folder picker in a short-lived subprocess (best effort).
+
+    Gate 8: try ``tkinter`` first (as before); the portable embeddable runtime
+    has no ``tkinter``, so on Windows fall back to the PowerShell
+    ``FolderBrowserDialog``.
+    """
+    ok, chosen = _run_picker([sys.executable, "-c", _BROWSE_SCRIPT])
+    if ok:
+        return {"path": chosen, "supported": True}
+
+    if sys.platform == "win32":
+        ok, chosen = _run_picker(
+            ["powershell", "-NoProfile", "-STA", "-Command", _PS_BROWSE_SCRIPT]
+        )
+        if ok:
+            return {"path": chosen, "supported": True}
+
+    return {"path": None, "supported": False}
+
+
+class SetupIndexBody(BaseModel):
+    source_root: str
+
+
+def _level_metas(root: Path):
+    try:
+        from . import indexer
+    except ImportError:  # pragma: no cover - direct execution
+        import indexer  # type: ignore
+    return indexer.discover_levels(root)
+
+
+def _progress_cb(step, total, name, status):
+    with _index_lock:
+        _index_state["current"] = step
+        _index_state["total"] = total
+        _index_state["level"] = name
+        _index_state["message"] = "Indexing %s (%d/%d)..." % (name, step, total)
+
+
+def _run_index(root: Path) -> None:
+    try:
+        from . import indexer
+    except ImportError:  # pragma: no cover - direct execution
+        import indexer  # type: ignore
+    try:
+        result = indexer.index_all_levels(root, progress_cb=_progress_cb)
+        with _index_lock:
+            _index_state["message"] = "Indexed %d level(s)." % len(result["indexed"])
+    except Exception as exc:  # noqa: BLE001 - surface the reason to the UI
+        with _index_lock:
+            _index_state["last_error"] = str(exc)
+            _index_state["message"] = "Indexing failed: %s" % exc
+    finally:
+        # Gate 7: never keep PDF handles / rasters from the library we just left.
+        try:
+            pdf_renderer.clear_cache()
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+        with _index_lock:
+            _index_state["indexing"] = False
+
+
+@app.post("/api/setup/index", status_code=202)
+def setup_index(body: SetupIndexBody) -> dict:
+    root = Path(body.source_root).expanduser()
+    if not root.is_dir():
+        raise HTTPException(status_code=400, detail="folder does not exist: %s" % root)
+    if not _level_metas(root):
+        raise HTTPException(
+            status_code=400,
+            detail="no English File level folders (01..08) found inside %s" % root,
+        )
+
+    with _index_lock:
+        if _index_state["indexing"]:
+            return {"started": False, "indexing": True,
+                    "message": "Indexing is already running."}
+        set_source_root(root)
+        # Gate 7: drop the old library's open documents + raster cache before
+        # the re-index starts (and again when it finishes, in _run_index).
+        pdf_renderer.clear_cache()
+        _index_state.update(indexing=True, current=0, total=0, level="",
+                            message="Starting...", last_error=None)
+        threading.Thread(target=_run_index, args=(root,), daemon=True).start()
+    return {"started": True, "indexing": True, "source_root": str(root)}
+
+
+# ---------------------------------------------------------------------------
+# Media streaming
+# ---------------------------------------------------------------------------
+@app.get("/api/media/{rel_path:path}")
+def media(rel_path: str) -> FileResponse:
+    ext = Path(rel_path).suffix.lower().lstrip(".")
+    if ext not in MEDIA_TYPES:
+        raise HTTPException(status_code=400, detail="unsupported media type")
+    path = _safe_source_path(rel_path)
+    return FileResponse(
+        path,
+        media_type=MEDIA_TYPES[ext],
+        headers={"Cache-Control": "public, max-age=3600"},
+    )

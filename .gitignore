@@ -1,0 +1,27 @@
+# Local virtual environment
+.venv/
+
+# Gate 8: portable build outputs and the cached embeddable interpreter
+dist/
+build_cache/
+
+# Local data: generated manifests (transcripts / answer keys), settings and DB.
+# Never publish copyrighted material or local state.
+data/
+audit/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Local databases and logs
+*.db
+*.log
+
+# Local agent / dev helper files
+AGENTS.md
+run.bat
+
+# OS noise
+.DS_Store
+Thumbs.db

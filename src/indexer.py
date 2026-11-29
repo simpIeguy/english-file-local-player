@@ -1,0 +1,887 @@
+"""Gate 2A: deterministic indexer for English File levels 05..08.
+
+Read-only against SOURCE_ROOT. Produces:
+  ./data/manifests/{level_id}.json
+  ./audit/gate2a_verify.txt   (when run as `python -m src.indexer`)
+
+No web server, no UI.
+"""
+
+import json
+import os
+import re
+import sys
+import warnings
+from collections import Counter, OrderedDict
+from pathlib import Path
+
+warnings.simplefilter("ignore")  # silence the fitz -> pymupdf deprecation notice
+import fitz  # PyMuPDF 2.x alias
+
+try:  # works with `python -m src.indexer`
+    from .config import MANIFESTS_DIR, get_source_root
+    from . import pdf_renderer
+except ImportError:  # pragma: no cover - fallback for direct execution
+    from config import MANIFESTS_DIR, get_source_root  # type: ignore
+    import pdf_renderer  # type: ignore
+
+
+# The library root is chosen at run time (env -> app_settings.json).  Indexing
+# is single-threaded, so the root that is being walked is kept in a module
+# global that ``rel_path`` reads; ``build_level`` sets it on entry.
+_CURRENT_ROOT: "os.PathLike | None" = None
+
+
+def set_source_root_for_indexing(source_root=None):
+    """Point the indexer at ``source_root`` (or the configured one)."""
+    global _CURRENT_ROOT
+    root = Path(source_root) if source_root is not None else get_source_root()
+    _CURRENT_ROOT = root
+    return root
+
+
+# ---------------------------------------------------------------------------
+# Level metadata
+# ---------------------------------------------------------------------------
+LEVELS = [
+    {
+        "folder_name": "05. Intermediate Plus",
+        "level_id": "05_intermediate_plus",
+        "display_name": "Intermediate Plus",
+    },
+    {
+        "folder_name": "06. Upper-Intermediate",
+        "level_id": "06_upper_intermediate",
+        "display_name": "Upper-Intermediate",
+    },
+    {
+        "folder_name": "07. Advanced",
+        "level_id": "07_advanced",
+        "display_name": "Advanced",
+    },
+    {
+        "folder_name": "08. Advanced Plus",
+        "level_id": "08_advanced_plus",
+        "display_name": "Advanced Plus",
+    },
+]
+
+AUDIT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "audit")
+VERIFY_PATH = os.path.join(AUDIT_DIR, "gate2a_verify.txt")
+
+
+# ---------------------------------------------------------------------------
+# Text extraction helpers
+# ---------------------------------------------------------------------------
+UNIT_RE = re.compile(r"^(\d{1,2})([A-Z])\s+(\S.*)$")
+SPECIAL_RE = re.compile(
+    r"^(Practical English|Colloquial English|Revise\s*(?:&|and)\s*Check|"
+    r"Communication|Grammar|Vocabulary)\b"
+)
+TRACK_RE = re.compile(r"^\d+\.\d+$")
+AUDIO_RE = re.compile(r"_(\d+)_(\d+)$")
+TOC_UNIT_RE = re.compile(r"^(\d{1,2})([A-Z])$")
+
+NOISE_SUBSTR = ("photocopiable", "www.frenglish.ru")
+NOISE_PREFIX = ("english file fifth edition",)
+NOISE_RE = re.compile(r"^page\s+\d+\s+of\s+\d+$", re.I)
+
+
+def _is_noise(line):
+    low = line.lower()
+    if any(s in low for s in NOISE_SUBSTR):
+        return True
+    if low.startswith(NOISE_PREFIX):
+        return True
+    # Running titles such as "Workbook answer key" / "Student's Book answer key".
+    if "answer key" in low and low.startswith(("workbook", "student")):
+        return True
+    if NOISE_RE.match(line):
+        return True
+    return False
+
+
+def _cluster_bounds(blocks, tol=16.0, min_count=2):
+    """Detect vertical gutters from block left edges for one page.
+
+    Blocks are grouped by their x0 (left edge) using a small tolerance so
+    that indentation inside a column does not create a split.  Only groups
+    with at least ``min_count`` blocks count as a real column; the returned
+    values are the midpoints between consecutive kept groups.
+    """
+    xs = sorted(b[0] for b in blocks)
+    if not xs:
+        return []
+    clusters = []
+    cur = [xs[0]]
+    for x in xs[1:]:
+        if x - cur[-1] <= tol:
+            cur.append(x)
+        else:
+            clusters.append(cur)
+            cur = [x]
+    clusters.append(cur)
+    kept = [c for c in clusters if len(c) >= min_count]
+    return [(kept[k][-1] + kept[k + 1][0]) / 2.0 for k in range(len(kept) - 1)]
+
+
+def _document_column_bounds(per_page_blocks):
+    """Return column boundaries shared by every page, or None.
+
+    A genuine multi-column layout (3 or more columns) is a property of the
+    whole document, so it is only adopted when it is the dominant layout.
+    Otherwise ``None`` is returned and the caller falls back to the simple
+    two-column rule from the spec (x0 < 0.45 * width -> first column).
+    This keeps two-column audio scripts read exactly left-then-right while
+    still letting the three-column Workbook answer keys split correctly.
+    """
+    per_page = [_cluster_bounds(blocks) for blocks in per_page_blocks]
+    counts = Counter(len(bnd) for bnd in per_page)
+    if not counts:
+        return None
+    mode_n, _ = counts.most_common(1)[0]
+    if mode_n < 2:
+        return None
+    pages = [bnd for bnd in per_page if len(bnd) == mode_n]
+    bounds = []
+    for i in range(mode_n):
+        vals = sorted(p[i] for p in pages)
+        bounds.append(vals[len(vals) // 2])
+    return bounds
+
+
+def extract_ordered_lines(pdf_path):
+    """Return [(page_index_0based, line)] reading left column before right.
+
+    The column count is decided once per document (see
+    ``_document_column_bounds``): audio scripts are two-column, Workbook
+    answer keys are three-column.  Within a page, blocks are sorted by
+    ``(column, y0, x0)`` so the left-most column is always consumed before
+    the next one -- otherwise e.g. 3B could be read before 3A.
+
+    Gate 7: the raw PyMuPDF work is serialized on ``pdf_renderer.DOC_LOCK`` so
+    background indexing can never touch MuPDF's C context while a request
+    thread is rendering a page.
+    """
+    with pdf_renderer.DOC_LOCK:
+        doc = fitz.open(pdf_path)
+        pages = []
+        for pno in range(doc.page_count):
+            page = doc[pno]
+            try:
+                raw = page.get_text("blocks")
+            except Exception:  # noqa: BLE001
+                raw = []
+            blocks = [
+                b for b in raw if len(b) > 4 and isinstance(b[4], str) and b[4].strip()
+            ]
+            pages.append((pno, page.rect.width, blocks))
+        doc.close()
+
+    doc_bounds = _document_column_bounds([blocks for _p, _w, blocks in pages])
+
+    out = []
+    for pno, width, blocks in pages:
+        bounds = doc_bounds if doc_bounds else [width * 0.45]
+
+        def sort_key(b):
+            x0, y0 = b[0], b[1]
+            col = sum(1 for bnd in bounds if x0 > bnd)
+            return (col, y0, x0)
+
+        for b in sorted(blocks, key=sort_key):
+            for raw_line in b[4].splitlines():
+                s = raw_line.strip()
+                if not s or _is_noise(s):
+                    continue
+                out.append((pno, s))
+    return out
+
+
+def normalize_special(head):
+    h = re.sub(r"\s+", " ", head).strip()
+    low = h.lower()
+    if low.startswith("practical english"):
+        return "Practical English"
+    if low.startswith("colloquial english"):
+        return "Colloquial English"
+    if low.startswith("revise"):
+        return "Revise & Check"
+    if low.startswith("communication"):
+        return "Communication"
+    if low.startswith("grammar"):
+        return "Grammar"
+    if low.startswith("vocabulary"):
+        return "Vocabulary"
+    return h
+
+
+def parse_script_pdf(pdf_path):
+    """Parse a SB/WB audio-script PDF into ordered units and tracks."""
+    lines = extract_ordered_lines(pdf_path)
+    units = OrderedDict()
+    cur_uid = None
+    cur_track = None
+    orphan_tracks = []
+
+    def ensure(uid, title=None):
+        if uid not in units:
+            units[uid] = {"unit_id": uid, "title": None, "tracks": []}
+        if title and not units[uid]["title"]:
+            units[uid]["title"] = title
+
+    for _pno, line in lines:
+        m = UNIT_RE.match(line)
+        if m and len(line) <= 120:
+            uid = m.group(1) + m.group(2)
+            ensure(uid, m.group(3).strip())
+            cur_uid = uid
+            cur_track = None
+            continue
+
+        sm = SPECIAL_RE.match(line)
+        if sm and len(line) <= 60:
+            uid = normalize_special(sm.group(1))
+            ensure(uid, line)
+            cur_uid = uid
+            cur_track = None
+            continue
+
+        # WB audio scripts use a standalone unit line ("1A") with no title.
+        if TOC_UNIT_RE.fullmatch(line):
+            uid = line
+            ensure(uid, None)
+            cur_uid = uid
+            cur_track = None
+            continue
+
+        if TRACK_RE.fullmatch(line):
+            cur_track = {"label": line, "lines": []}
+            if cur_uid is None:
+                orphan_tracks.append(cur_track)
+            else:
+                units[cur_uid]["tracks"].append(cur_track)
+            continue
+
+        if cur_track is not None:
+            cur_track["lines"].append(line)
+
+    parsed = OrderedDict()
+    for uid, u in units.items():
+        tracks = []
+        for t in u["tracks"]:
+            txt = "\n".join(t["lines"]).strip()
+            tracks.append(
+                {"label": t["label"], "unit_id": uid, "transcript": txt or None}
+            )
+        parsed[uid] = {"unit_id": uid, "title": u["title"], "tracks": tracks}
+
+    orphan = []
+    for t in orphan_tracks:
+        txt = "\n".join(t["lines"]).strip()
+        orphan.append({"label": t["label"], "unit_id": None, "transcript": txt or None})
+    return parsed, orphan
+
+
+def label_map_of(parsed, orphan):
+    m = {}
+    for u in parsed.values():
+        for t in u["tracks"]:
+            m.setdefault(t["label"], t)
+    for t in orphan:
+        m.setdefault(t["label"], t)
+    return m
+
+
+# ---------------------------------------------------------------------------
+# Audio
+# ---------------------------------------------------------------------------
+def find_one(directory, suffix):
+    if not os.path.isdir(directory):
+        return None
+    for f in sorted(os.listdir(directory)):
+        if f.lower().endswith(suffix):
+            return os.path.join(directory, f)
+    return None
+
+
+def index_audio(level_dir, sub, book, parsed, orphan):
+    d = os.path.join(level_dir, "Audio", sub)
+    lmap = label_map_of(parsed, orphan)
+    entries = []
+    unmatched = []
+    if not os.path.isdir(d):
+        return entries, unmatched, 0
+
+    disk = 0
+    for f in sorted(os.listdir(d)):
+        if not f.lower().endswith(".mp3"):
+            continue
+        disk += 1
+        stem = f[:-4]
+        m = AUDIO_RE.search(stem)
+        if not m:
+            unmatched.append((f, "filename pattern not recognized"))
+            continue
+        file_num, track_num = int(m.group(1)), int(m.group(2))
+        label = "%d.%d" % (file_num, track_num)
+        t = lmap.get(label)
+        uid = t["unit_id"] if t else None
+        transcript = t["transcript"] if t else None
+        entries.append(
+            {
+                "id": "%s_%s" % (book, label),
+                "book": book,
+                "file_num": file_num,
+                "track_num": track_num,
+                "label": label,
+                "unit_id": uid,
+                "rel_path": rel_path(os.path.join(d, f)),
+                "transcript": transcript,
+            }
+        )
+        if t is None:
+            unmatched.append((f, "no matching track in audio PDF"))
+        elif not transcript:
+            unmatched.append((f, "track matched but transcript is empty"))
+
+    entries.sort(key=lambda e: (e["file_num"], e["track_num"]))
+    return entries, unmatched, disk
+
+
+# ---------------------------------------------------------------------------
+# Video
+# ---------------------------------------------------------------------------
+STD_VID = re.compile(r"^ef5e_[a-z0-9]+_(\d{1,2})([a-z])_(.+)$")
+CE_VID = re.compile(r"^ef5e_[a-z0-9]+_ce(\d+)_(.+)$")
+RC_VID = re.compile(r"^ef5e_[a-z0-9]+_rc_(\d+)and(\d+)_(.+)$")
+SB_VID = re.compile(r"^ef5e_soundbank_(\d+)_(.+)$")
+
+
+def prettify(s):
+    parts = [p for p in re.split(r"_+", s) if p]
+    out = []
+    for p in parts:
+        if p.isdigit():
+            out.append(p)
+        else:
+            out.append(p[:1].upper() + p[1:])
+    return " ".join(out)
+
+
+def classify_video(base):
+    m = STD_VID.match(base)
+    if m:
+        uid = "%d%s" % (int(m.group(1)), m.group(2).upper())
+        return uid, "%s · %s" % (uid, prettify(m.group(3)))
+    m = CE_VID.match(base)
+    if m:
+        n = int(m.group(1))
+        return "Colloquial English", "Colloquial English · CE%d · %s" % (n, prettify(m.group(2)))
+    m = RC_VID.match(base)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        return "Revise & Check", "Revise & Check · %d&%d" % (a, b)
+    m = SB_VID.match(base)
+    if m:
+        n = int(m.group(1))
+        return "Sound Bank", "Sound Bank · %d · %s" % (n, prettify(m.group(2)))
+    return None, prettify(base)
+
+
+def unit_sort_key(uid):
+    m = re.match(r"^(\d{1,2})([A-Z])$", uid or "")
+    if m:
+        return (0, int(m.group(1)), m.group(2), "")
+    return (1, 0, "", uid or "~")
+
+
+def index_video(level_dir):
+    d = os.path.join(level_dir, "Video")
+    entries = []
+    if not os.path.isdir(d):
+        return entries, 0, 0, 0, []
+
+    files = sorted(f for f in os.listdir(d) if f.lower().endswith(".mp4"))
+    groups = OrderedDict()
+    for f in files:
+        stem = f[:-4]
+        is_sub = stem.endswith("_sub")
+        base = stem[:-4] if is_sub else stem
+        g = groups.setdefault(base, {"rel": None, "sub": None})
+        rp = rel_path(os.path.join(d, f))
+        if is_sub:
+            g["sub"] = rp
+        else:
+            g["rel"] = rp
+
+    for base, g in groups.items():
+        uid, label = classify_video(base)
+        rel = g["rel"] or g["sub"]
+        sub = g["sub"] if g["rel"] else None
+        entries.append(
+            {
+                "id": base,
+                "unit_id": uid,
+                "label": label,
+                "rel_path": rel,
+                "sub_rel_path": sub,
+            }
+        )
+
+    entries.sort(key=lambda e: (unit_sort_key(e["unit_id"]), e["label"], e["id"]))
+    pairs = sum(1 for g in groups.values() if g["rel"] and g["sub"])
+    without = [e for e in entries if e["unit_id"] is None]
+    return entries, len(files), len(groups), pairs, without
+
+
+# ---------------------------------------------------------------------------
+# Answer keys
+# ---------------------------------------------------------------------------
+AK_UNIT_RE = re.compile(r"^(\d{1,2})([A-Z])(?:$|\s)")
+
+
+def split_answer_keys(pdf_path):
+    res = OrderedDict()
+    cur = None
+    lines = extract_ordered_lines(pdf_path)
+    for _pno, line in lines:
+        m = AK_UNIT_RE.match(line)
+        if m and len(line) <= 100:
+            cur = m.group(1) + m.group(2)
+            res.setdefault(cur, [])
+            continue
+        if cur is not None:
+            res[cur].append(line)
+    return {k: ("\n".join(v).strip() or None) for k, v in res.items()}
+
+
+def index_answer_keys(level_dir):
+    ak = os.path.join(level_dir, "Teacher's Resources", "Answer Keys")
+    sb_file = find_one(ak, "_students_book_answer_keys.pdf")
+    wb_file = find_one(ak, "_workbook_answer_keys.pdf")
+    sb_map = split_answer_keys(sb_file) if sb_file else {}
+    wb_map = split_answer_keys(wb_file) if wb_file else {}
+    return sb_map, wb_map, sb_file, wb_file
+
+
+# ---------------------------------------------------------------------------
+# Teacher's Guide
+# ---------------------------------------------------------------------------
+def extract_sb_page_hint(text):
+    # The TG phrase is often split across a line break: "top \nof p.8".
+    m = re.search(r"top\s+of\s+p\.\s*(\d+)", text, re.I)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def index_tg(tg_path):
+    """Return {unit_id: {"page": 1based, "hint": int|None}} for unit starts."""
+    result = OrderedDict()
+    with pdf_renderer.DOC_LOCK:
+        doc = fitz.open(tg_path)
+        for i in range(doc.page_count):
+            text = doc[i].get_text("text")
+            if "Lesson plan" not in text:
+                continue
+            lines = [x.strip() for x in text.splitlines() if x.strip()]
+            for ln in lines[:8]:
+                m = TOC_UNIT_RE.fullmatch(ln)
+                if m:
+                    uid = m.group(1) + m.group(2)
+                    if uid not in result:
+                        result[uid] = {"page": i + 1, "hint": extract_sb_page_hint(text)}
+                    break
+        doc.close()
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Paths / helpers
+# ---------------------------------------------------------------------------
+def rel_path(abs_path, root=None):
+    base = root or _CURRENT_ROOT or get_source_root()
+    if base is None:  # not configured -> fall back to an absolute posix path
+        return str(abs_path).replace("\\", "/")
+    rel = os.path.relpath(abs_path, str(base))
+    return rel.replace("\\", "/")
+
+
+def pdf_pages(path):
+    with pdf_renderer.DOC_LOCK:
+        doc = fitz.open(path)
+        n = doc.page_count
+        doc.close()
+    return n
+
+
+# ---------------------------------------------------------------------------
+# Build one level
+# ---------------------------------------------------------------------------
+def build_level(meta, source_root=None):
+    root = set_source_root_for_indexing(source_root)
+    if root is None:
+        raise RuntimeError("library folder is not configured")
+    folder = meta["folder_name"]
+    level_dir = os.path.join(str(root), folder)
+
+    sb_pdf = os.path.join(level_dir, "Student's Book.pdf")
+    wb_pdf = os.path.join(level_dir, "Workbook.pdf")
+    tg_pdf = os.path.join(level_dir, "Teacher's Guide.pdf")
+
+    books = {}
+    for key, path in (("sb", sb_pdf), ("wb", wb_pdf), ("tg", tg_pdf)):
+        if os.path.isfile(path):
+            books[key] = {"rel_path": rel_path(path), "pages": pdf_pages(path)}
+        else:
+            books[key] = None
+
+    # audio scripts
+    sb_audio_pdf = find_one(os.path.join(level_dir, "Audio", "SB Audio"), "_sb_audio.pdf")
+    wb_audio_pdf = find_one(os.path.join(level_dir, "Audio", "WB Audio"), "_wb_audio.pdf")
+    sb_parsed, sb_orphan = parse_script_pdf(sb_audio_pdf) if sb_audio_pdf else ({}, [])
+    wb_parsed, wb_orphan = parse_script_pdf(wb_audio_pdf) if wb_audio_pdf else ({}, [])
+
+    sb_audio, sb_unmatched, sb_disk = index_audio(
+        level_dir, "SB Audio", "sb", sb_parsed, sb_orphan
+    )
+    wb_audio, wb_unmatched, wb_disk = index_audio(
+        level_dir, "WB Audio", "wb", wb_parsed, wb_orphan
+    )
+
+    # video
+    video, vid_disk, vid_records, vid_pairs, vid_without = index_video(level_dir)
+
+    # answer keys
+    sb_map, wb_map, sb_key_file, wb_key_file = index_answer_keys(level_dir)
+
+    # teacher's guide
+    tg_info = index_tg(tg_pdf) if os.path.isfile(tg_pdf) else {}
+
+    # units union (SB audio -> WB audio -> TG)
+    unit_titles = OrderedDict()
+    for parsed in (sb_parsed, wb_parsed):
+        for uid, u in parsed.items():
+            if uid is None:
+                continue
+            unit_titles.setdefault(uid, u.get("title"))
+            if not unit_titles[uid] and u.get("title"):
+                unit_titles[uid] = u["title"]
+    for uid in tg_info:
+        unit_titles.setdefault(uid, None)
+
+    units = []
+    for uid in sorted(unit_titles, key=unit_sort_key):
+        info = tg_info.get(uid)
+        units.append(
+            {
+                "unit_id": uid,
+                "title": unit_titles.get(uid),
+                "sb_page_start": None,
+                "wb_page_start": None,
+                "sb_printed_page_hint": info["hint"] if info else None,
+                "tg_page_start": info["page"] if info else None,
+                "sb_answer_key": sb_map.get(uid),
+                "wb_answer_key": wb_map.get(uid),
+            }
+        )
+
+    manifest = {
+        "level_id": meta["level_id"],
+        "folder_name": folder,
+        "display_name": meta["display_name"],
+        "books": books,
+        "units": units,
+        "audio": sb_audio + wb_audio,
+        "video": video,
+    }
+
+    stats = {
+        "level_id": meta["level_id"],
+        "folder_name": folder,
+        "units": units,
+        "sb": {
+            "disk": sb_disk,
+            "indexed": len(sb_audio),
+            "with_unit": sum(1 for e in sb_audio if e["unit_id"]),
+            "with_transcript": sum(1 for e in sb_audio if e["transcript"]),
+            "unmatched": sb_unmatched,
+            "pdf": rel_path(sb_audio_pdf) if sb_audio_pdf else None,
+        },
+        "wb": {
+            "disk": wb_disk,
+            "indexed": len(wb_audio),
+            "with_unit": sum(1 for e in wb_audio if e["unit_id"]),
+            "with_transcript": sum(1 for e in wb_audio if e["transcript"]),
+            "unmatched": wb_unmatched,
+            "pdf": rel_path(wb_audio_pdf) if wb_audio_pdf else None,
+        },
+        "video": {
+            "disk": vid_disk,
+            "records": vid_records,
+            "pairs": vid_pairs,
+            "without": vid_without,
+            "total_without": len(vid_without),
+        },
+        "keys": {
+            "sb_file": rel_path(sb_key_file) if sb_key_file else None,
+            "wb_file": rel_path(wb_key_file) if wb_key_file else None,
+        },
+        "audio_sb": sb_audio,
+    }
+    return manifest, stats
+
+
+# ---------------------------------------------------------------------------
+# Verification report
+# ---------------------------------------------------------------------------
+def fmt_unmatched(items, limit=20):
+    if not items:
+        return "    (none)"
+    out = []
+    for name, reason in items[:limit]:
+        out.append("    %s  ->  %s" % (name, reason))
+    if len(items) > limit:
+        out.append("    ... (%d more)" % (len(items) - limit))
+    return "\n".join(out)
+
+
+def build_verify(all_stats, manifests, source_root=None):
+    L = []
+    L.append("=" * 70)
+    L.append("GATE 2A VERIFICATION")
+    L.append("=" * 70)
+    L.append("SOURCE_ROOT: %s" % (source_root or get_source_root()))
+    L.append("LEVELS: 05, 06, 07, 08")
+    L.append("")
+
+    for st in all_stats:
+        L.append("#" * 70)
+        L.append("%s  |  %s" % (st["level_id"], st["folder_name"]))
+        L.append("#" * 70)
+        units = st["units"]
+        L.append("units found: %d" % len(units))
+        for u in units:
+            L.append(
+                "  - %-4s | tg_page_start=%s | sb_hint=%s | sb_key=%s | wb_key=%s"
+                % (
+                    u["unit_id"],
+                    u["tg_page_start"],
+                    u["sb_printed_page_hint"],
+                    "YES" if u["sb_answer_key"] else "NO",
+                    "YES" if u["wb_answer_key"] else "NO",
+                )
+            )
+        L.append("")
+
+        for book, label, key in (("sb", "SB Audio", "sb"), ("wb", "WB Audio", "wb")):
+            s = st[key]
+            L.append(
+                "%s: on_disk=%d indexed=%d with_unit_id=%d with_transcript=%d"
+                % (label, s["disk"], s["indexed"], s["with_unit"], s["with_transcript"])
+            )
+            L.append("  pdf: %s" % s["pdf"])
+            L.append("  unrecognized/unmatched:")
+            L.append(fmt_unmatched(s["unmatched"]))
+            L.append("")
+
+        v = st["video"]
+        L.append(
+            "Video: on_disk=%d unique_records=%d pairs_with_sub=%d without_unit_id=%d"
+            % (v["disk"], v["records"], v["pairs"], v["total_without"])
+        )
+        L.append("  without unit_id:")
+        if v["without"]:
+            for e in v["without"][:20]:
+                L.append("    %s  (label=%r)" % (e["rel_path"], e["label"]))
+            if len(v["without"]) > 20:
+                L.append("    ... (%d more)" % (len(v["without"]) - 20))
+        else:
+            L.append("    (none)")
+        L.append("")
+
+    # control test on level 05
+    L.append("=" * 70)
+    L.append("CONTROL: 05. Intermediate Plus two-column parsing")
+    L.append("=" * 70)
+    sb05 = all_stats[0]["audio_sb"]
+    t3a = [e["label"] for e in sb05 if e["unit_id"] == "3A"]
+    t3b = [e["label"] for e in sb05 if e["unit_id"] == "3B"]
+    L.append("tracks in 3A: %s" % (", ".join(t3a) if t3a else "(none)"))
+    L.append("tracks in 3B: %s" % (", ".join(t3b) if t3b else "(none)"))
+    L.append("")
+
+    def transcript_of(label):
+        for e in sb05:
+            if e["label"] == label:
+                return e["transcript"] or ""
+        return None
+
+    for label in ("3.1", "1.8"):
+        tr = transcript_of(label)
+        if tr is None:
+            L.append("track %s transcript: (not found)" % label)
+        else:
+            L.append("track %s transcript[:100]: %r" % (label, tr[:100]))
+    L.append("")
+
+    return "\n".join(L) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Orchestration — index exactly the levels that are present
+# ---------------------------------------------------------------------------
+def _all_level_metas():
+    """``[(meta, builder), ...]`` for all eight known levels (01..08)."""
+    try:
+        from . import indexer_lower
+    except ImportError:  # pragma: no cover - direct execution
+        import indexer_lower  # type: ignore
+    pairs = [(meta, indexer_lower.build_level) for meta in indexer_lower.LOWER_LEVELS]
+    pairs += [(meta, build_level) for meta in LEVELS]
+    return pairs
+
+
+def _known_level_ids():
+    return [meta["level_id"] for meta, _ in _all_level_metas()]
+
+
+def discover_levels(source_root):
+    """Level metas that exist under ``source_root``.
+
+    A level counts only when its folder exists *and* holds at least a
+    ``Student's Book.pdf`` — the minimum for a usable manifest.
+    """
+    root = Path(source_root)
+    found = []
+    for meta, builder in _all_level_metas():
+        level_dir = root / meta["folder_name"]
+        if level_dir.is_dir() and (level_dir / "Student's Book.pdf").is_file():
+            found.append((meta, builder))
+    return found
+
+
+def _write_manifest(manifest):
+    os.makedirs(str(MANIFESTS_DIR), exist_ok=True)
+    out_path = os.path.join(str(MANIFESTS_DIR), manifest["level_id"] + ".json")
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return out_path
+
+
+def index_all_levels(source_root, progress_cb=None):
+    """Index every level present under ``source_root`` and write its manifest.
+
+    * Levels that are not present are skipped without an error.
+    * Manifests of *known* levels that are no longer present are deleted, so an
+      outdated library never leaves a phantom level behind.
+    * ``progress_cb(step, total, level_folder, status)`` is called before and
+      after each level.
+    * The renderer's open-document / image cache is cleared at the end.
+    * Nothing is written to ``./audit`` here (only the explicit CLI ``--verify``
+      flag does that).
+    """
+    root = set_source_root_for_indexing(source_root)
+    if root is None or not Path(root).is_dir():
+        raise ValueError("library folder does not exist: %s" % (source_root,))
+
+    os.makedirs(str(MANIFESTS_DIR), exist_ok=True)
+    discovered = discover_levels(root)
+    total = len(discovered)
+
+    indexed = []
+    for step, (meta, builder) in enumerate(discovered, start=1):
+        name = meta["folder_name"]
+        if progress_cb:
+            progress_cb(step, total, name, "indexing")
+        manifest, _stats = builder(meta, root)
+        out_path = _write_manifest(manifest)
+        indexed.append(
+            {
+                "level_id": meta["level_id"],
+                "folder_name": name,
+                "units": len(manifest["units"]),
+                "audio": len(manifest["audio"]),
+                "video": len(manifest["video"]),
+            }
+        )
+        print(
+            "wrote %s  (units=%d, audio=%d, video=%d)"
+            % (out_path, len(manifest["units"]), len(manifest["audio"]), len(manifest["video"]))
+        )
+        if progress_cb:
+            progress_cb(step, total, name, "done")
+
+    present = {meta["level_id"] for meta, _ in discovered}
+    removed = []
+    for level_id in _known_level_ids():
+        if level_id in present:
+            continue
+        stale = os.path.join(str(MANIFESTS_DIR), level_id + ".json")
+        if os.path.isfile(stale):
+            os.remove(stale)
+            removed.append(level_id)
+            print("removed stale manifest %s" % stale)
+
+    # A changed library must not keep PDF handles / rasters from the old one.
+    pdf_renderer.clear_cache()
+
+    return {
+        "source_root": str(root),
+        "total": total,
+        "indexed": indexed,
+        "removed": removed,
+        "skipped": [lid for lid in _known_level_ids() if lid not in present],
+    }
+
+
+def _print_progress(step, total, name, status):
+    print("[%d/%d] %s %s" % (step, total, name, status))
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    write_audit = ("--verify" in argv) or ("--audit" in argv)
+
+    root = get_source_root()
+    if root is None:
+        print(
+            "No library folder configured. Set EF_SOURCE_ROOT, or pick a folder "
+            "in the app (Library Setup), then run again."
+        )
+        return 2
+    print("SOURCE_ROOT: %s" % root)
+
+    result = index_all_levels(root, progress_cb=_print_progress)
+    print(
+        "indexed %d level(s); removed %d stale manifest(s)"
+        % (len(result["indexed"]), len(result["removed"]))
+    )
+    if not result["indexed"]:
+        print(
+            "NOTE: no level folders (with a Student's Book.pdf) were found under %s"
+            % root
+        )
+
+    if write_audit:  # explicit opt-in only; never during normal UI indexing
+        all_stats = []
+        manifests = {}
+        for meta in LEVELS:
+            manifest, stats = build_level(meta, root)
+            all_stats.append(stats)
+            manifests[meta["level_id"]] = manifest
+        os.makedirs(AUDIT_DIR, exist_ok=True)
+        with open(VERIFY_PATH, "w", encoding="utf-8") as f:
+            f.write(build_verify(all_stats, manifests, root))
+        print("wrote %s" % VERIFY_PATH)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

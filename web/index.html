@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>English File · Local Player</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header id="topbar">
+    <span class="brand">EF</span>
+
+    <select id="level-select" title="Level"></select>
+
+    <div class="seg" id="book-toggle" role="group" aria-label="Book">
+      <button data-book="sb" class="active" title="Student's Book">SB</button>
+      <button data-book="wb" title="Workbook">WB</button>
+      <button data-book="tg" title="Teacher's Guide">TG</button>
+    </div>
+
+    <select id="unit-select" title="Unit"></select>
+    <button id="calibrate-btn" class="icon-btn hidden" title="Set the current page as the start of the selected unit">⌖</button>
+
+    <div class="pager">
+      <button id="prev-page" title="Previous page (ArrowLeft)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <input id="page-input" type="number" min="1" value="1" aria-label="Page">
+      <span id="page-total" class="muted">/ 1</span>
+      <button id="next-page" title="Next page (ArrowRight)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+
+    <div class="seg" id="view-toggle" role="group" aria-label="View">
+      <button data-view="1" class="active" title="One page">1P</button>
+      <button data-view="2" title="Two pages">2P</button>
+    </div>
+
+    <div class="zoom">
+      <button id="zoom-out" title="Zoom out (Ctrl + wheel)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <span id="zoom-value" class="muted" title="100% = Fit">100%</span>
+      <button id="zoom-in" title="Zoom in (Ctrl + wheel)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button id="zoom-fit" class="active" title="Fit whole page">Fit</button>
+      <button id="zoom-width" title="Fit to width">W</button>
+    </div>
+
+    <button id="draw-toggle" class="active icon-btn" title="Show / hide the drawing toolbar (✏)">
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
+      </svg>
+    </button>
+    <button id="split-toggle" title="Split view — second book side by side">Split</button>
+    <button id="setup-btn" class="icon-btn" title="Library setup — choose the English File folder (⚙)">⚙</button>
+    <button id="fs-btn" class="icon-btn" title="Fullscreen">⛶</button>
+  </header>
+
+  <div id="draw-toolbar" class="draw-toolbar">
+    <div class="seg" id="tool-modes" role="group" aria-label="Tool">
+      <button data-tool="cursor" class="active" title="Cursor (V)">Cursor</button>
+      <button data-tool="pen" title="Pen (P)">Pen</button>
+      <button data-tool="highlighter" title="Highlighter (H)">Highlighter</button>
+      <button data-tool="eraser" title="Eraser (E)">Eraser</button>
+      <button data-tool="text" title="Text box (T)">Text</button>
+    </div>
+    <div class="colors" id="tool-colors" role="group" aria-label="Colour">
+      <button data-color="#ef4444" style="--c:#ef4444" class="color-swatch" title="Red"></button>
+      <button data-color="#3b82f6" style="--c:#3b82f6" class="color-swatch active" title="Blue"></button>
+      <button data-color="#22c55e" style="--c:#22c55e" class="color-swatch" title="Green"></button>
+      <button data-color="#facc15" style="--c:#facc15" class="color-swatch" title="Yellow"></button>
+    </div>
+    <div class="seg" id="tool-sizes" role="group" aria-label="Size">
+      <button data-size="S" title="Small">S</button>
+      <button data-size="M" class="active" title="Medium">M</button>
+      <button data-size="L" title="Large">L</button>
+    </div>
+    <button id="undo-btn" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="clear-btn" title="Clear annotations on this page">Clear Page</button>
+    <span class="spacer"></span>
+    <button id="draw-hide" class="icon-btn" title="Hide the drawing toolbar">▲</button>
+  </div>
+
+  <main id="layout">
+    <section id="viewer">
+      <div id="pages"></div>
+      <div id="viewer-status" class="muted"></div>
+    </section>
+
+    <div id="split-handle" class="split-handle hidden" title="Drag to resize the split panes"></div>
+
+    <section id="split-pane" class="hidden">
+      <div id="split-head">
+        <div class="seg" id="split-book" role="group" aria-label="Split book">
+          <button data-book="tg" class="active">TG</button>
+          <button data-book="wb">WB</button>
+          <button data-book="sb">SB</button>
+        </div>
+        <div class="pager">
+          <button id="split-prev" title="Previous page"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <input id="split-page" type="number" min="1" value="1" aria-label="Split page">
+          <span id="split-total" class="muted">/ 1</span>
+          <button id="split-next" title="Next page"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <button id="split-sync" title="Jump to the active unit">Sync</button>
+        <button id="split-auto" class="active" title="Auto-sync the right panel when the active unit changes">Auto</button>
+        <span class="split-zoom" role="group" aria-label="Split view zoom">
+          <button id="split-zoom-out" title="Zoom out the right panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          <span id="split-zoom-value" class="muted" title="100% = Fit">100%</span>
+          <button id="split-zoom-in" title="Zoom in the right panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          <button id="split-zoom-fit" class="active" title="Fit the right panel">Fit</button>
+        </span>
+      </div>
+      <div id="split-viewer"><div id="split-pages"></div></div>
+    </section>
+
+    <div id="sidebar-handle" class="sidebar-handle" title="Drag to resize the side panel"></div>
+
+    <aside id="sidebar">
+      <div class="side-head">
+        <div class="tabs">
+          <button data-tab="audio" class="active">Audio</button>
+          <button data-tab="video">Video</button>
+          <button data-tab="keys">Keys &amp; TG</button>
+        </div>
+        <button id="sidebar-collapse" class="icon-btn" title="Hide the side panel">▶</button>
+      </div>
+      <div class="dock-body">
+        <div id="tab-audio" class="tab-panel active"></div>
+        <div id="tab-video" class="tab-panel"></div>
+        <div id="tab-keys" class="tab-panel"></div>
+      </div>
+    </aside>
+  </main>
+
+  <footer id="audio-bar" class="hidden">
+    <div id="ab-title" class="muted">No track selected</div>
+    <audio id="ab-audio" controls preload="none"></audio>
+    <div class="ab-controls">
+      <span class="muted">Speed</span>
+      <button data-rate="0.75">0.75×</button>
+      <button data-rate="0.9">0.9×</button>
+      <button data-rate="1.0" class="active">1.0×</button>
+      <button data-rate="1.25">1.25×</button>
+      <button id="ab-back">−5s</button>
+      <button id="ab-fwd">+5s</button>
+    </div>
+    <span class="spacer"></span>
+    <button id="audio-close" class="icon-btn" title="Collapse the audio player">▼</button>
+  </footer>
+
+  <div id="pin-hint" class="hidden"></div>
+
+  <button id="sidebar-edge" class="edge-tab edge-right hidden" title="Show Media &amp; Keys">◀</button>
+  <button id="audio-edge" class="edge-tab edge-bottom hidden" title="Show the audio player">
+    <span class="edge-ico">▲ 🎵</span><span id="audio-edge-label" class="edge-label"></span>
+  </button>
+  <button id="draw-edge" class="edge-tab edge-draw hidden" title="Show Drawing Tools">▼</button>
+
+  <div id="setup-modal" class="modal hidden">
+    <div class="modal-box setup-box">
+      <div class="modal-head">
+        <span>Library Setup</span>
+        <button id="setup-close" title="Close">✕</button>
+      </div>
+      <p class="setup-note">
+        Choose the folder that contains your English File 5th Edition levels
+        (<em>01. Beginner</em> … <em>08. Advanced Plus</em>). The folder is only
+        read, never modified.
+      </p>
+      <div class="setup-row">
+        <input id="setup-path" type="text" spellcheck="false"
+               placeholder="E:\path\to\English File 5th Edition">
+        <button id="setup-browse">Browse…</button>
+      </div>
+      <div id="setup-error" class="setup-error hidden"></div>
+      <div class="setup-actions">
+        <button id="setup-scan" class="primary">Scan &amp; Index Library</button>
+        <button id="setup-cancel">Cancel</button>
+      </div>
+      <div id="setup-progress" class="setup-progress hidden">
+        <div class="setup-bar"><div id="setup-bar-fill"></div></div>
+        <div id="setup-status" class="muted"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="video-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span id="vm-title">Video</span>
+        <button id="vm-close" title="Close">✕</button>
+      </div>
+      <video id="vm-video" controls playsinline></video>
+      <div class="modal-controls">
+        <span class="muted">Speed</span>
+        <button data-rate="0.75">0.75×</button>
+        <button data-rate="0.9">0.9×</button>
+        <button data-rate="1.0" class="active">1.0×</button>
+        <button data-rate="1.25">1.25×</button>
+        <button id="vm-subs" class="hidden">Subtitles: OFF</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,613 @@
+/* English File Local Player — dark, high-contrast, fully offline. */
+
+:root {
+  --bg: #0e1116;
+  --bg-2: #161b24;
+  --bg-3: #1e2531;
+  --bg-4: #27303e;
+  --line: #2b3444;
+  --fg: #e8edf5;
+  --fg-dim: #9aa7bb;
+  --accent: #3b82f6;      /* active accent (bug 3) */
+  --accent-2: #2563eb;
+  --good: #46c98b;
+  --warn: #f0b442;
+  --sidebar-w: 360px;
+  --topbar-h: 44px;
+  /* Gate 6B hotfix v1.0.2: shared right-edge offset for dock tabs. Tracks the
+     live sidebar width (set by JS) and shrinks to the collapsed rail. */
+  --dock-offset: var(--sidebar-w);
+}
+
+* { box-sizing: border-box; }
+.hidden { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13.5px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  overflow: hidden;
+}
+body { display: flex; flex-direction: column; }
+/* Gate 6B hotfix v1.0.2: while the sidebar is collapsed, dock tabs hug the rail. */
+body.sidebar-collapsed { --dock-offset: 40px; }
+
+button, select, input {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover, select:hover { border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+
+/* bug 3: one single, unmistakable active state everywhere */
+button.active,
+.seg button.active,
+.mini-toggle button.active,
+.colors button.active,
+.tabs button.active {
+  background: var(--accent-2) !important;
+  border-color: var(--accent-2) !important;
+  color: #ffffff !important;
+  font-weight: 600;
+}
+.colors button.active { border-color: #ffffff !important; box-shadow: 0 0 0 2px var(--accent-2); }
+
+/* Gate 6B #1: colour dots keep their native colour when active — the blue
+   generic `.active` background must never win.  The only active cue is a
+   crisp white ring plus a subtle scale-up. */
+.colors button.color-swatch {
+  background: var(--c);
+  border: 2px solid transparent;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.colors button.color-swatch.active {
+  background: var(--c) !important;
+  border-color: transparent !important;
+  color: transparent !important;
+  box-shadow: 0 0 0 2px #0f1117, 0 0 0 3.5px #ffffff;
+  transform: scale(1.15);
+}
+
+.muted { color: var(--fg-dim); }
+.spacer { flex: 1 1 auto; }
+
+/* ------------------------------------------------------------------ topbar */
+#topbar {
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+#topbar::-webkit-scrollbar { height: 4px; }
+#topbar::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
+#topbar .brand { font-weight: 800; letter-spacing: .3px; }
+
+/* Gate 6B v1.0.3: one uniform 28px control height + flex centering, shared
+   with the Split-View mini header so both bars line up perfectly. */
+#topbar select, #topbar input, #topbar .seg,
+#split-head select, #split-head input, #split-head .seg {
+  height: 28px;
+  box-sizing: border-box;
+}
+#topbar button, #split-head button {
+  height: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  padding: 0 8px;
+}
+#topbar .seg button, #split-head .seg button { height: 100%; }
+/* zero the track inset in these two bars so .seg buttons also compute to 28px */
+#topbar .seg, #split-head .seg { padding: 0; }
+#topbar button.icon-btn, #split-head button.icon-btn { width: 28px; padding: 0; }
+#topbar button svg, #split-head button svg { display: block; flex-shrink: 0; }
+#level-select { max-width: 145px; min-width: 95px; }
+#unit-select { flex: 0 1 250px; max-width: 260px; min-width: 110px; }
+
+.seg { display: inline-flex; gap: 2px; background: var(--bg-3); padding: 2px; border-radius: 7px; }
+.seg button { background: transparent; border-color: transparent; height: 22px; padding: 0 7px; }
+
+.pager { display: inline-flex; align-items: center; gap: 4px; }
+.pager input { width: 46px; text-align: center; -moz-appearance: textfield; }
+.pager input::-webkit-outer-spin-button,
+.pager input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+.zoom { display: inline-flex; align-items: center; gap: 4px; }
+.zoom #zoom-value { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
+
+.icon-btn { font-size: 15px; line-height: 1; }
+.icon-btn svg { display: block; }
+#calibrate-btn.needs-setup { color: #fff; background: var(--accent-2); border-color: var(--accent); }
+
+/* ----------------------------------------------------- draw toolbar (36px) */
+.draw-toolbar {
+  flex: 0 0 36px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  background: #121822;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* bug 1: fully removed from layout — no empty strip, real height 0 */
+.draw-toolbar.hidden { display: none !important; flex: 0 0 0; }
+.draw-toolbar::-webkit-scrollbar { height: 0; }
+.draw-toolbar button { height: 26px; padding: 0 9px; }
+/* Gate 6B hotfix v1.0.2: align the toolbar's hide ▲ under the floating ▼ tab. */
+#draw-hide { margin-right: calc(var(--dock-offset) + 4px); }
+
+.colors { display: inline-flex; gap: 7px; }
+.colors button {
+  width: 18px; height: 18px; padding: 0; border-radius: 50%;
+  background: var(--c); border: 2px solid transparent;
+}
+
+/* Gate 6B #2: crisp play triangle inside the audio-card button */
+.card-btns .play-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; }
+.card-btns .play-btn svg { display: block; }
+
+/* ----------------------------------------------------------------- layout */
+#layout { flex: 1 1 auto; min-height: 0; display: flex; }
+
+#viewer {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px;
+  background:
+    radial-gradient(1200px 600px at 50% -10%, #1b2230 0%, transparent 60%),
+    var(--bg);
+}
+#viewer.pinning { cursor: crosshair; }
+#viewer.text-mode { cursor: text; }
+#pages { display: flex; gap: 12px; align-items: flex-start; width: fit-content; margin: 0 auto; }
+
+/* bug 5: strict stacking inside every page */
+.page-wrap { position: relative; flex: 0 0 auto; background: #fff; box-shadow: 0 8px 30px rgba(0,0,0,.55); }
+.page-img {
+  position: relative; z-index: 1;
+  display: block; width: 100%; height: auto;
+  border-radius: 3px; user-select: none; -webkit-user-drag: none;
+}
+.annotation-layer {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  z-index: 2;
+}
+.text-layer {
+  position: absolute; inset: 0; z-index: 3;
+  pointer-events: none;
+}
+.pins-layer {
+  position: absolute; inset: 0; z-index: 4;
+  pointer-events: none;
+}
+
+/* bug 6: pins scale with the rendered page (--page-scale is set per wrap) */
+.pin-badge {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(clamp(0.55, var(--page-scale, 1), 1.25));
+  transform-origin: center center;
+  display: inline-flex; align-items: center; gap: 2px;
+  font-size: 11px; line-height: 1.2; padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(18, 24, 34, .92);
+  border: 1px solid var(--accent);
+  color: #fff; font-weight: 700;
+  cursor: grab; pointer-events: auto;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0,0,0,.5);
+}
+.pin-badge.pin-dragging { cursor: grabbing; z-index: 6; }
+.pin-badge.pin-video { border-color: var(--good); }
+.pin-badge:hover { background: var(--accent-2); }
+.pin-badge .pin-x {
+  position: absolute; top: -7px; right: -7px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; padding: 0; margin: 0;
+  border-radius: 50%; background: rgba(0,0,0,.6); color: #ffb4b4;
+  font-size: 11px; line-height: 1;
+  opacity: 0; pointer-events: none;
+  transition: opacity .1s ease;
+}
+.pin-badge:hover .pin-x { opacity: 1; pointer-events: auto; }
+
+/* text boxes (Text tool) — "ink on paper" anchored near the line it sits on */
+.tb-item {
+  position: absolute;
+  transform: translate(0, -85%);
+  transform-origin: left bottom;
+  pointer-events: auto;
+  user-select: none;
+  cursor: grab;
+  color: #111;
+  line-height: 1.15;
+  padding: 1px 3px;
+  border: 1px dashed transparent;
+  border-radius: 3px;
+  white-space: pre;
+  max-width: 60%;
+}
+.tb-item .tb-text { pointer-events: none; display: inline-block; }
+.tb-item:hover {
+  background: rgba(255,255,255,0.65);
+  border-color: rgba(59,130,246,.7);
+}
+.tb-item.editing {
+  cursor: text;
+  background: rgba(255,255,255,0.75);
+  border-color: rgba(59,130,246,.9);
+}
+#viewer.text-mode .tb-item { cursor: text; }
+.tb-item textarea {
+  display: block;
+  border: 0; outline: 0; margin: 0;
+  background: transparent; color: inherit;
+  font: inherit; line-height: inherit;
+  padding: 1px 3px; resize: none; overflow: hidden;
+  white-space: pre; word-break: normal;
+  min-width: 40px;
+}
+.tb-item .tb-x {
+  position: absolute; top: -10px; right: -10px;
+  display: none; width: 15px; height: 15px; padding: 0; line-height: 13px;
+  border-radius: 50%; background: #ef4444; color: #fff; border: 0;
+  font-size: 11px; text-align: center; cursor: pointer;
+}
+.tb-item:hover .tb-x { display: block; }
+
+#viewer-status { text-align: center; font-size: 12px; padding: 8px 0; }
+
+/* ------------------------------------------------------------- split pane */
+#split-pane {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+}
+#split-head {
+  flex: 0 0 auto;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  min-height: 36px;
+  padding: 4px 8px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap; overflow-x: auto;
+}
+#split-head button { height: 28px; padding: 0 8px; box-sizing: border-box; }
+#split-viewer { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px; }
+#split-pages { display: flex; width: fit-content; margin: 0 auto; }
+#split-pages .page-wrap { background: #fff; }
+
+/* Gate 6B #6: draggable 5px divider between the two split panes */
+.split-handle {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: var(--line);
+  border-left: 1px solid var(--bg-2);
+  border-right: 1px solid var(--bg-2);
+}
+.split-handle:hover, .split-handle.dragging { background: var(--accent); }
+body.col-resizing { cursor: col-resize; user-select: none; }
+body.col-resizing #viewer, body.col-resizing #split-pane { pointer-events: none; }
+
+/* split-view zoom controls in the mini header */
+#split-head .split-zoom { display: inline-flex; align-items: center; gap: 3px; }
+#split-head .split-zoom button { padding: 0 7px; }
+#split-zoom-value { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- sidebar */
+.sidebar-handle {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: transparent;
+  border-left: 1px solid transparent;
+}
+.sidebar-handle:hover, .sidebar-handle.dragging { background: var(--accent); }
+#sidebar {
+  flex: 0 0 var(--sidebar-w);
+  width: var(--sidebar-w);
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: flex-basis .15s ease, width .15s ease;
+}
+#sidebar.resizing { transition: none; }
+#sidebar.collapsed { flex-basis: 0; width: 0; border-left: 0; }
+#sidebar.collapsed .tabs, #sidebar.collapsed .dock-body { display: none; }
+
+.tabs { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.tabs button { flex: 1; background: transparent; border-color: transparent; }
+.tabs button.active { background: var(--accent-2) !important; border-color: var(--accent-2) !important; }
+
+.side-head {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.side-head .tabs { flex: 1 1 auto; padding: 0; border-bottom: 0; }
+#sidebar-collapse { flex: 0 0 auto; height: 26px; padding: 0 9px; }
+
+/* bug 8: exactly ONE scroll container */
+.dock-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px; }
+
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.panel-head h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--fg-dim); }
+.panel-sub { font-size: 12px; color: var(--fg-dim); margin-bottom: 8px; }
+
+.mini-toggle { display: inline-flex; gap: 2px; background: var(--bg-3); padding: 2px; border-radius: 7px; }
+.mini-toggle button { background: transparent; border-color: transparent; padding: 2px 9px; font-size: 12px; height: 24px; }
+
+.filter-box { margin-bottom: 8px; }
+.filter-box input { width: 100%; padding: 5px 8px; }
+
+.card {
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 9px;
+  margin-bottom: 7px;
+}
+.card .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card .label { font-weight: 700; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card .label .unit {
+  color: var(--fg-dim); font-weight: 600; font-size: 11px;
+  border: 1px solid var(--line); border-radius: 5px; padding: 0 5px;
+}
+.card .label .unit.file-badge {
+  color: var(--accent); border-color: var(--accent);
+}
+.card-btns { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.card-btns .mini { padding: 2px 8px; height: 25px; font-size: 12px; }
+.card-btns .pin-btn { padding: 2px 6px; }
+.video-card { cursor: pointer; }
+.video-card:hover { border-color: var(--accent); }
+
+/* readable transcripts (no inner scrollbar — only .dock-body scrolls, bug 8) */
+.text-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font: 13.5px/1.55 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  color: #d7e0ee;
+  margin: 7px 0 0;
+}
+details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-select: none; margin-top: 6px; }
+
+/* Gate 6B #8: transcript formatting (speakers, IPA pills, remarks) */
+.transcript-body { white-space: normal; }
+.tr-gap { height: 6px; }
+.tr-line { margin: 2px 0; }
+.tr-speaker-line { margin-top: 7px; }
+.tr-speaker-line:first-child { margin-top: 0; }
+.tr-speaker { color: var(--accent); font-weight: 700; margin-right: 7px; }
+.tr-legend {
+  margin: 0 0 8px; padding-bottom: 5px;
+  border-bottom: 1px dashed var(--line);
+  color: var(--fg-dim); font-size: 12.5px;
+}
+.tr-legend .tr-speaker { color: var(--accent); }
+.tr-num {
+  display: inline-block; min-width: 18px;
+  font-weight: 700; color: #ffffff; margin-right: 6px;
+}
+.tr-ipa {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: .92em;
+  background: rgba(59,130,246,.16);
+  border: 1px solid rgba(59,130,246,.38);
+  color: #bcd3ff;
+  border-radius: 999px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.tr-remark { color: var(--fg-dim); font-style: italic; }
+
+/* ------------------------------------------- formatted answer keys (bug 8) */
+.keys-actions { display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px; }
+.keys-actions button { width: 100%; height: 30px; }
+
+.key-block { margin-bottom: 14px; }
+.key-block h4 {
+  margin: 10px 0 6px; font-size: 12px; color: var(--fg-dim);
+  text-transform: uppercase; letter-spacing: .5px;
+}
+.ak {
+  font: 13.5px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  color: #d7e0ee;
+  word-break: break-word;
+}
+.ak-gap { height: 6px; }
+.ak-header {
+  display: flex; align-items: baseline; gap: 8px;
+  margin: 12px 0 6px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  color: #fff; font-weight: 700;
+}
+.ak-header:first-child { margin-top: 0; }
+.ak-hnum {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; padding: 0 5px;
+  background: var(--accent-2); color: #fff; border-radius: 5px;
+  font-size: 11.5px; font-weight: 700;
+}
+.ak-htext { font-size: 13.5px; letter-spacing: .2px; }
+.ak-row { display: flex; align-items: baseline; gap: 7px; margin: 3px 0; }
+.ak-badge {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px;
+  background: rgba(59,130,246,.18);
+  border: 1px solid rgba(59,130,246,.5);
+  color: #9dc1ff; border-radius: 4px;
+  font-size: 11.5px; font-weight: 700; font-style: italic;
+}
+.ak-text { flex: 1 1 auto; }
+.ak-line { margin: 2px 0; }
+.ak-num {
+  display: inline-block;
+  font-weight: 700; color: #ffffff;
+  margin-left: 4px; padding: 0 1px;
+}
+.ak-empty { color: var(--fg-dim); font-size: 13px; }
+.empty { color: var(--fg-dim); font-size: 13px; padding: 6px 2px; }
+
+/* -------------------------------------------------------------- audio bar */
+#audio-bar {
+  flex: 0 0 66px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+}
+#audio-bar.hidden { display: none !important; }
+#audio-bar #ab-title { min-width: 130px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+#audio-bar audio { height: 38px; width: min(440px, 38vw); color-scheme: dark; }
+.ab-controls { display: flex; align-items: center; gap: 5px; }
+.ab-controls button { height: 26px; padding: 0 8px; }
+/* Gate 6B hotfix v1.0.2: align the audio-collapse ▼ above the floating ▲ tab. */
+#audio-close { margin-right: calc(var(--dock-offset) + 4px); }
+
+/* ------------------------------------------------------------- pin hint */
+#pin-hint {
+  position: fixed; top: 92px; left: 50%; transform: translateX(-50%);
+  z-index: 45;
+  background: var(--accent-2); color: #fff;
+  padding: 7px 14px; border-radius: 9px;
+  font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.5);
+}
+
+/* ------------------------------------------------------------ edge tabs */
+.edge-tab {
+  position: fixed;
+  z-index: 40;
+  background: #1e293b;
+  border: 1px solid rgba(59, 130, 246, 0.75);
+  color: #f8fafc;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 7px 8px;
+  font-size: 12px;
+  line-height: 1;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.65);
+}
+.edge-tab:hover {
+  border-color: #93c5fd;
+  color: #fff;
+  background: var(--accent-2);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.75);
+}
+.edge-right {
+  top: calc(var(--topbar-h) + 4px);
+  right: 0;
+  transform: none;
+  border-right: 0;
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+  writing-mode: vertical-rl;
+  padding: 12px 5px;
+}
+.edge-bottom {
+  right: calc(var(--dock-offset) + 12px); left: auto; bottom: 8px;
+  transform: none;
+  border-bottom: 0;
+  border-top-left-radius: 8px; border-top-right-radius: 8px;
+  border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+  display: inline-flex; align-items: center; gap: 6px;
+  max-width: 60vw; overflow: hidden;
+}
+.edge-bottom .edge-label {
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fg-dim);
+}
+/* Gate 6B hotfix v1.0.2: the draw tab sits left of the sidebar (and left of
+   #sidebar-edge) so it never overlaps the collapse/expand controls. */
+.edge-draw {
+  top: var(--topbar-h);
+  right: calc(var(--dock-offset) + 12px);
+  padding: 7px 10px;
+  border-top-left-radius: 0; border-top-right-radius: 0;
+}
+
+/* Gate 7: when the drawing toolbar is open, push the side-panel tab below it. */
+#draw-toolbar:not(.hidden) ~ #sidebar-edge { top: calc(var(--topbar-h) + 40px); }
+
+/* Gate 7: pin the audio tab to the very bottom edge and reserve room under the
+   page so it never covers the scrollbar / bottom of the sheet. */
+#audio-edge { bottom: 0; }
+body.audio-edge-open #viewer,
+body.audio-edge-open #split-viewer { padding-bottom: 36px; }
+
+/* ----------------------------------------------------------------- modal */
+.modal { position: fixed; inset: 0; z-index: 50; background: rgba(4,7,12,.82); display: flex; align-items: center; justify-content: center; }
+.modal-box {
+  width: min(1100px, 92vw);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.6);
+}
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; font-weight: 700; }
+.modal-box video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
+.modal-controls { display: flex; align-items: center; gap: 7px; margin-top: 9px; flex-wrap: wrap; }
+.modal-controls button { height: 27px; padding: 0 10px; }
+
+/* ---------------------------------------------------------- library setup */
+.setup-box { width: min(560px, 92vw); }
+.setup-note { margin: 0 0 12px; color: var(--fg-dim); font-size: 13px; line-height: 1.5; }
+.setup-note em { color: var(--fg); font-style: normal; font-weight: 600; }
+.setup-row { display: flex; gap: 8px; }
+.setup-row input { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 10px; cursor: text; }
+.setup-row button { flex: 0 0 auto; height: 32px; padding: 0 12px; }
+#setup-browse { min-width: 92px; padding: 0 16px; }
+.setup-actions { display: flex; gap: 8px; margin-top: 12px; }
+.setup-actions button { height: 34px; padding: 0 14px; }
+.setup-actions .primary {
+  background: var(--accent-2); border-color: var(--accent);
+  color: #fff; font-weight: 600;
+}
+.setup-actions .primary:hover { background: var(--accent); }
+.setup-error {
+  margin-top: 10px; padding: 8px 10px;
+  background: rgba(239,68,68,.14); border: 1px solid rgba(239,68,68,.5);
+  border-radius: 8px; color: #ffb4b4; font-size: 12.5px; white-space: pre-wrap;
+}
+.setup-progress { margin-top: 14px; }
+.setup-bar {
+  height: 8px; border-radius: 5px; overflow: hidden;
+  background: var(--bg-4); border: 1px solid var(--line);
+}
+#setup-bar-fill {
+  height: 100%; width: 0%; background: var(--accent);
+  transition: width .18s ease;
+}
+#setup-status { margin-top: 7px; font-size: 12.5px; }
