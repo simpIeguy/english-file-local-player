@@ -59,6 +59,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 MANIFESTS = PROJECT / "data" / "manifests"
 OUT_PATH = PROJECT / "src" / "default_pins.json"
 OFFSETS_PATH = PROJECT / "src" / "default_offsets.json"
+PAGE_MAP_PATH = PROJECT / "src" / "default_page_map.json"
 CACHE_DIR = PROJECT / "build_cache"
 OCR_CACHE_PATH = CACHE_DIR / "default_pins_ocr_cache.json"
 PROGRESS_PATH = CACHE_DIR / "default_pins_progress.json"
@@ -110,6 +111,42 @@ def default_offsets() -> dict:
         if value is not None:
             out[level_id] = int(value)
     return out
+
+
+def page_map(level_id: str) -> dict:
+    """Exact ``{printed page: PDF page}`` from ``src/default_page_map.json``.
+
+    Gate 14F: a single offset is not enough at the back of the book, where the
+    Communication / Writing / Grammar Bank / Vocabulary Bank / Sound Bank
+    sections are printed with a different shift.  ``scripts/solve_page_map.py``
+    OCRs the page number in the corner of every page and stores the exact map;
+    the jump pins resolve "p.166" through it.  An absent file simply means
+    "fall back to the level offset".
+    """
+    try:
+        data = json.loads(PAGE_MAP_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    record = (data or {}).get(level_id) or {}
+    raw = record.get("printed_to_pdf") or {}
+    out = {}
+    for printed, pdf in raw.items():
+        try:
+            out[int(printed)] = int(pdf)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def resolve_printed(printed: int, offset, page_map_data=None):
+    """PDF page for a printed page: the exact map wins, the offset is the fallback."""
+    if page_map_data:
+        exact = page_map_data.get(int(printed))
+        if exact:
+            return int(exact)
+    if offset is None:
+        return None
+    return int(printed) + int(offset)
 
 
 def first_unit(manifest: dict):
@@ -858,8 +895,20 @@ def add_pin(pins_by_page, page, x, y, w, h, media_type, media_id, label):
 BANK_WORD_RE = re.compile(r"\b(Grammar|Vocabulary|Sound|Communication)\s*Bank", re.I)
 PAGE_REF_RE = re.compile(r"\s*[pP]\.?\s*(\d{1,3})\s*")
 
+# Gate 14B/14E: printed cross-references ("p.152", "page 70") become clickable
+# jump pins.  OCR glues the reference onto the surrounding words
+# ("@GrammarBank7Ap.152", "judgep.111"), so the ``p`` only has to be *not*
+# preceded by a digit or a dot — a letter in front is fine.  A range such as
+# "p.20-21" is skipped because it names a spread, and so is a bare "page" word
+# without a number.
+JUMP_REF_RE = re.compile(
+    r"(?<![\d.])(?:p\s*\.|page)\s*(\d{1,3})(?!\d)(?!\s*[\u2013\-\u2014]\s*\d)",
+    re.I,
+)
+JUMP_MAX_BOX_LEN = 48
 
-def find_bank_refs(boxes, offset, page_h) -> dict:
+
+def find_bank_refs(boxes, offset, page_h, page_map_data=None) -> dict:
     """``{pdf page: evidence}`` for the Bank pages referenced by one page.
 
     Three OCR layouts are handled:
@@ -871,14 +920,22 @@ def find_bank_refs(boxes, offset, page_h) -> dict:
     """
     refs = {}
     shift = int(offset or 0)
+
+    def resolve(printed):
+        if page_map_data:
+            exact = page_map_data.get(int(printed))
+            if exact:
+                return int(exact)
+        return int(printed) + shift
+
     for b in boxes:
         m = BANK_REF_RE.search(b["text"])
         if m:
-            refs[int(m.group(2)) + shift] = m.group(0)
+            refs[resolve(int(m.group(2)))] = m.group(0)
 
     joined = " ".join(b["text"] for b in boxes)
     for m in BANK_REF_RE.finditer(joined):
-        refs.setdefault(int(m.group(2)) + shift, m.group(0))
+        refs.setdefault(resolve(int(m.group(2))), m.group(0))
 
     bank_boxes = [b for b in boxes if BANK_WORD_RE.search(b["text"])]
     number_boxes = [b for b in boxes if PAGE_REF_RE.fullmatch(b["text"])]
@@ -893,11 +950,58 @@ def find_bank_refs(boxes, offset, page_h) -> dict:
         if best is None:
             continue
         printed = int(PAGE_REF_RE.fullmatch(best[1]["text"]).group(1))
-        refs.setdefault(printed + shift, f"{bb['text'][:40]} {best[1]['text']}")
+        refs.setdefault(resolve(printed), f"{bb['text'][:40]} {best[1]['text']}")
     return refs
 
 
-def process_unit(engine, cache, book: PdfBook, level_id, unit, pages, audio, video, offset):
+def find_jump_pins(boxes, offset, page_num, page_count, page_map_data=None):
+    """Ready-to-store ``jump`` pins for the printed references on one page.
+
+    Gate 14E: the badge sits on the page number itself, ``label`` carries the
+    **printed** page from the book (``"↪ p.111"``) so it matches the digits on
+    the paper, while ``media_id`` is the real PDF page because that is what the
+    viewer has to open.
+    Gate 14F: the printed -> PDF step goes through the exact page map, so a
+    reference printed at the back of the book (where the shift differs by 1-2
+    pages) lands on the page that really carries that number.
+    Self-references and out-of-range numbers are dropped.
+    """
+    shift = int(offset or 0)
+    found = {}
+    for b in boxes:
+        text = (b["text"] or "").strip()
+        if not text or len(text) > JUMP_MAX_BOX_LEN:
+            continue
+        for m in JUMP_REF_RE.finditer(text):
+            printed = int(m.group(1))
+            target = None
+            if page_map_data:
+                target = page_map_data.get(printed)
+            if target is None:
+                target = printed + shift
+            if printed < 1 or not (1 <= target <= int(page_count)):
+                continue
+            if target == int(page_num):
+                continue
+            media_id = "p_%d" % target
+            if media_id in found:
+                continue
+            x0, y0, x1, y1 = b["box"]
+            chars = max(len(text), 1)
+            found[media_id] = {
+                "media_type": "jump",
+                "media_id": media_id,
+                "label": "↪ p.%d" % printed,
+                "x": x0 + (m.start(1) / float(chars)) * (x1 - x0),
+                "y": 0.5 * (y0 + y1),
+                "evidence": text,
+            }
+    return list(found.values())
+
+
+def process_unit(engine, cache, book: PdfBook, level_id, unit, pages, audio, video, offset,
+                 page_map_data=None):
+    pins_by_page = {}         # pdf page -> pins (jump pins are added in the loop)
     found_audio = {}          # label -> (pdf page, finding)
     all_markers = []          # confirmed video markers with their page
     bank_refs = {}            # pdf page -> reference text
@@ -923,11 +1027,15 @@ def process_unit(engine, cache, book: PdfBook, level_id, unit, pages, audio, vid
             marker["heading"] = nearest_heading(boxes, marker["y"], marker["h"])
             all_markers.append(marker)
 
-        bank_refs.update(find_bank_refs(boxes, offset, H))
+        bank_refs.update(find_bank_refs(boxes, offset, H, page_map_data))
+
+        # Gate 14B: clickable "p.XX" / "page XX" cross-references.
+        for jump in find_jump_pins(boxes, offset, page_num, book.doc.page_count,
+                                   page_map_data):
+            add_pin(pins_by_page, page_num, jump["x"], jump["y"], W, H,
+                    jump["media_type"], jump["media_id"], jump["label"])
 
         page_costs.append({"page": page_num, "ocr_s": t_ocr})
-
-    pins_by_page = {}
 
     # audio: lesson pages first
     for track in audio:
@@ -1049,7 +1157,8 @@ def process_level(level_id: str, args, only_unit=None) -> dict:
             video = video_by_unit.get(uid, [])
             before = pin_idents(out, level_id)
             t0 = time.time()
-            res = process_unit(engine, cache, book, level_id, unit, pages, audio, video, offset)
+            res = process_unit(engine, cache, book, level_id, unit, pages, audio, video, offset,
+                               page_map(level_id))
             elapsed = time.time() - t0
 
             out.setdefault(level_id, {}).setdefault("sb", {})
@@ -1289,6 +1398,158 @@ def process_level_videos_only(level_id: str, args, only_unit=None) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# jumps-only pass (Gate 14E): refresh the cross-reference pins, touch nothing else
+# ---------------------------------------------------------------------------
+def relabel_jump_pins(out, level_id, offset, page_map_data=None) -> int:
+    """Rewrite every stored jump label as the *printed* page (no OCR needed).
+
+    Pins found by an older run carry the PDF page in their label; the printed
+    page the student sees is looked up in the exact page map (Gate 14F) or, as
+    a fallback, computed as ``pdf - offset``.
+    """
+    shift = int(offset or 0)
+    inverse = {pdf: printed for printed, pdf in (page_map_data or {}).items()}
+    changed = 0
+    pages = ((out.get(level_id) or {}).get("sb") or {})
+    for pins in pages.values():
+        for pin in pins:
+            if pin.get("media_type") != "jump":
+                continue
+            m = re.match(r"^p_(\d+)$", str(pin.get("media_id") or ""))
+            if not m:
+                continue
+            target = int(m.group(1))
+            printed = inverse.get(target, target - shift)
+            if printed < 1:
+                continue
+            label = "↪ p.%d" % printed
+            if pin.get("label") != label:
+                pin["label"] = label
+                changed += 1
+    return changed
+
+
+def process_level_jumps_only(level_id: str, args, only_unit=None) -> dict:
+    """Fast top-up pass: re-detect only the ``jump`` pins of the lesson pages.
+
+    Audio and video pins are never recomputed and never removed.  OCR is served
+    from ``build_cache/default_pins_ocr_cache.json`` when the page is already
+    there, so a refresh of one level takes seconds.
+    """
+    manifest = load_manifest(level_id)
+    root = source_root()
+    offset = level_offset(level_id, manifest, default_offsets())
+    from_manifest = uses_manifest_pages(level_id, manifest)
+    book_info = (manifest.get("books") or {}).get("sb")
+    if not book_info or not book_info.get("rel_path"):
+        raise SystemExit(f"{level_id}: no Student's Book in the manifest")
+    pdf_path = root / book_info["rel_path"]
+
+    ranges = unit_page_ranges(manifest, offset, from_manifest)
+    exact = page_map(level_id)
+    out = load_json(OUT_PATH, {})
+    relabeled = relabel_jump_pins(out, level_id, offset, exact)
+
+    engine = make_engine()
+    cache = PageOCRCache(OCR_CACHE_PATH)
+    book = PdfBook(pdf_path)
+    t_level = time.time()
+    summary = []
+    page_count = book.doc.page_count
+    print(f"[{level_id}] jumps-only offset={offset:+d} page-map={len(exact)} "
+          f"units={len(manifest['units'])} pdf={book_info['rel_path']}", flush=True)
+    try:
+        for index, unit in enumerate(manifest["units"], 1):
+            uid = unit["unit_id"]
+            if only_unit is not None and uid != only_unit:
+                continue
+            pages = ranges.get(uid, [])
+            if not pages:
+                continue
+            jumps_by_page = {}
+            for page_num in pages:
+                img, boxes = render_and_ocr(engine, cache, book, level_id, page_num)
+                H, W = img.shape[:2]
+                for jump in find_jump_pins(boxes, offset, page_num, page_count, exact):
+                    add_pin(jumps_by_page, page_num, jump["x"], jump["y"], W, H,
+                            jump["media_type"], jump["media_id"], jump["label"])
+
+            pages_out = out.setdefault(level_id, {}).setdefault("sb", {})
+            for page_num in pages:
+                key = str(int(page_num))
+                if key in pages_out:
+                    # Drop the stale jump layer of these pages only.
+                    kept = [p for p in pages_out[key] if p.get("media_type") != "jump"]
+                    if kept:
+                        pages_out[key] = kept
+                    else:
+                        pages_out.pop(key)
+            merge_pins(pages_out, jumps_by_page)
+            atomic_write_json(OUT_PATH, normalize_out(out))
+            cache.save()
+
+            found = sum(len(v) for v in jumps_by_page.values())
+            labels = sorted({p["label"] for v in jumps_by_page.values() for p in v})
+            print(f"[{level_id}] {uid} ({index}/{len(manifest['units'])}) | "
+                  f"pages {pages[0]}..{pages[-1]} | jump pins {found} | "
+                  f"{', '.join(labels) if labels else '-'}", flush=True)
+            summary.append({"unit": uid, "pages": pages, "jumps": found,
+                            "labels": labels})
+
+        # Gate 14F: the Bank pages at the end of the book carry a printed
+        # "◀ p.70" style reference back to the lesson.  Scan every page that a
+        # lesson jump leads to and mirror those references as return pins.
+        lesson_pages = set()
+        for pages in ranges.values():
+            lesson_pages.update(pages)
+        pages_out = out.setdefault(level_id, {}).setdefault("sb", {})
+        bank_floor = (max(lesson_pages) + 1) if lesson_pages else page_count + 1
+        targets = set()
+        for key, pins in pages_out.items():
+            for pin in pins:
+                if pin.get("media_type") != "jump":
+                    continue
+                m = re.match(r"^p_(\d+)$", str(pin.get("media_id") or ""))
+                if m and bank_floor <= int(m.group(1)) <= page_count:
+                    targets.add(int(m.group(1)))
+
+        back_total = 0
+        for page_num in sorted(targets):
+            img, boxes = render_and_ocr(engine, cache, book, level_id, page_num)
+            H, W = img.shape[:2]
+            back = {}
+            for jump in find_jump_pins(boxes, offset, page_num, page_count, exact):
+                m = re.match(r"^p_(\d+)$", str(jump["media_id"]))
+                if not m or int(m.group(1)) not in lesson_pages:
+                    continue
+                add_pin(back, page_num, jump["x"], jump["y"], W, H,
+                        "jump", jump["media_id"], jump["label"])
+            key = str(int(page_num))
+            kept = [p for p in pages_out.get(key, []) if p.get("media_type") != "jump"]
+            if kept:
+                pages_out[key] = kept
+            else:
+                pages_out.pop(key, None)
+            merge_pins(pages_out, back)
+            atomic_write_json(OUT_PATH, normalize_out(out))
+            cache.save()
+            n_back = sum(len(v) for v in back.values())
+            back_total += n_back
+            labels = sorted({p["label"] for v in back.values() for p in v})
+            print(f"[{level_id}] bank page {page_num} | back pins {n_back} | "
+                  f"{', '.join(labels) if labels else '-'}", flush=True)
+        summary.append({"unit": "_bank_back_pins", "pages": sorted(targets),
+                        "jumps": back_total, "labels": []})
+    finally:
+        cache.save()
+        book.close()
+
+    print(f"[{level_id}] jumps-only finished in {time.time() - t_level:.1f} s "
+          f"({relabeled} stale label(s) fixed)", flush=True)
+    return {"level_id": level_id, "summary": summary, "relabeled": relabeled}
+
+
+# ---------------------------------------------------------------------------
 # report
 # ---------------------------------------------------------------------------
 def build_stats(level_id: str, ranges, manifest) -> dict:
@@ -1441,6 +1702,9 @@ def main(argv=None) -> int:
     parser.add_argument("--videos-only", action="store_true",
                         help="fast top-up: only add missing Video pins, never "
                              "recompute existing Audio pins")
+    parser.add_argument("--jumps-only", action="store_true",
+                        help="fast top-up: re-detect only the [↪ p.XX] cross-reference "
+                             "pins (uses the OCR cache, keeps Audio/Video pins)")
     parser.add_argument("--report-only", action="store_true",
                         help="rewrite audit/gate10c_build.txt from the existing JSON "
                              "(no rendering, no OCR)")
@@ -1450,6 +1714,15 @@ def main(argv=None) -> int:
         levels = sorted(p.stem for p in MANIFESTS.glob("*.json"))
     else:
         levels = [args.level]
+
+    if args.jumps_only:
+        for level_id in levels:
+            if args.unit:
+                manifest = load_manifest(level_id)
+                if not any(u["unit_id"] == args.unit for u in manifest["units"]):
+                    raise SystemExit(f"{level_id}: unit {args.unit} not found")
+            process_level_jumps_only(level_id, args, only_unit=args.unit)
+        return 0
 
     if args.videos_only:
         for level_id in levels:

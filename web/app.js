@@ -9,6 +9,7 @@
  */
 
 import { PageAnnotations, TextBoxLayer } from "./overlay.js";
+import { apiFetch, setApiProfile } from "./api.js";
 
 const BASE_SCALE = { 1: 2.0, 2: 1.5 }; // fixed raster resolution at 100%
 const HI_RES_SCALE = 2.8;              // swapped in when zoomed past 180% (bug 7)
@@ -21,6 +22,18 @@ const LS_KEY = "ef_state_v3";
 
 const $ = (id) => document.getElementById(id);
 
+/* Gate 14-Fix (v1.3.1): every DOM listener goes through on(), which quietly
+ * skips a missing node.  The old code called addEventListener directly on
+ * elements that Gate 14-UX removed from the side panel, which threw
+ * "Cannot read properties of null (reading 'addEventListener')" during startup
+ * and killed the rest of wireEvents(). */
+function on(node, type, handler, opts) {
+  if (node && typeof node.addEventListener === "function") {
+    node.addEventListener(type, handler, opts);
+  }
+  return node;
+}
+
 const el = {
   levelSelect: $("level-select"),
   bookToggle: $("book-toggle"),
@@ -29,6 +42,7 @@ const el = {
   prevPage: $("prev-page"),
   pageInput: $("page-input"),
   pageTotal: $("page-total"),
+  pageCover: $("page-cover"),
   nextPage: $("next-page"),
   viewToggle: $("view-toggle"),
   zoomOut: $("zoom-out"),
@@ -57,6 +71,9 @@ const el = {
   toolSizes: $("tool-sizes"),
   undoBtn: $("undo-btn"),
   clearBtn: $("clear-btn"),
+  backBtn: $("back-btn"),
+  setupTeacherLockRow: $("setup-teacher-lock-row"),
+  setupTeacherLock: $("setup-teacher-lock"),
   viewer: $("viewer"),
   pages: $("pages"),
   viewerStatus: $("viewer-status"),
@@ -79,8 +96,6 @@ const el = {
   sidebarHandle: $("sidebar-handle"),
   sidebarCollapse: $("sidebar-collapse"),
   sidebarEdge: $("sidebar-edge"),
-  audioEdge: $("audio-edge"),
-  audioEdgeLabel: $("audio-edge-label"),
   drawEdge: $("draw-edge"),
   tabAudio: $("tab-audio"),
   tabVideo: $("tab-video"),
@@ -97,6 +112,28 @@ const el = {
   vmClose: $("vm-close"),
   vmVideo: $("vm-video"),
   vmSubs: $("vm-subs"),
+  // Gate 14A: bookmarks + profiles
+  bookmarkBtn: $("bookmark-btn"),
+  profileBtn: $("profile-btn"),
+  profileName: $("profile-label"),
+  savedCount: $("saved-count"),
+  bookmarkModal: $("bookmark-modal"),
+  bmHead: $("bm-head"),
+  bmTitle: $("bm-title"),
+  bmNote: $("bm-note"),
+  bmSave: $("bm-save"),
+  bmRemove: $("bm-remove"),
+  bmCancel: $("bm-cancel"),
+  bmClose: $("bm-close"),
+  bmsQ: $("bms-q"),
+  bmsLevel: $("bms-level"),
+  bmsList: $("bms-list"),
+  profilesModal: $("profiles-modal"),
+  profilesClose: $("profiles-close"),
+  profilesList: $("profiles-list"),
+  profilesLan: $("profiles-lan"),
+  profileNameInput: $("profile-name"),
+  profileCreateBtn: $("profile-create-btn"),
 };
 
 const state = {
@@ -121,6 +158,35 @@ const state = {
   splitRatio: 50,
   scope: { audio: "unit", video: "unit" },
   filter: { audio: "", video: "" },
+  // Gate 14A (v1.3.0): multi-profile + global bookmarks
+  profileId: "default",
+  profileName: "Default",
+  profiles: [],
+  bookmarks: [],
+  bmEditing: null,
+  setupInfo: null,
+  // Gate 14-Fix: per-book calibration ({ page_offset, last_page }) mirrored from
+  // the manifest.  The Workbook must never inherit the Student's Book offset.
+  bookState: { sb: {}, wb: {}, tg: {} },
+};
+
+const PROFILE_STORE_KEY = "ef_profile_v1";
+const LAN_PICKED_KEY = "ef_lan_profile_picked";
+
+/* Gate 14B: pages visited through a [↪ p.XX] jump pin.  The floating
+ * "↩ Back to p.XX" button pops the most recent entry. */
+window._navHistory = window._navHistory || [];
+
+/* Display names for the bookmark cards ("Upper-Int · SB · 7A · p.70"). */
+const LEVEL_SHORT = {
+  "01_beginner": "Beginner",
+  "02_elementary": "Elementary",
+  "03_pre_intermediate": "Pre-Int",
+  "04_intermediate": "Intermediate",
+  "05_intermediate_plus": "Int Plus",
+  "06_upper_intermediate": "Upper-Int",
+  "07_advanced": "Advanced",
+  "08_advanced_plus": "Adv Plus",
 };
 
 let manifest = null;
@@ -196,17 +262,9 @@ function setPageScale(wrap) {
 function setAudioBar(open) {
   audioBarOpen = !!open;
   el.audioBar.classList.toggle("hidden", !audioBarOpen);
-  updateAudioEdge();
-}
-
-// The little ▲ 🎵 tab that lives on the bottom edge while the bar is collapsed.
-function updateAudioEdge() {
-  const visible = hasTrack && !audioBarOpen;
-  el.audioEdge.classList.toggle("hidden", !visible);
-  // Gate 7: reserve bottom padding under the page only while the tab shows.
-  document.body.classList.toggle("audio-edge-open", visible);
-  const label = el.abTitle.textContent || "";
-  el.audioEdgeLabel.textContent = (label && label !== "No track selected") ? label : "";
+  // Gate 14-UX: the player now lives at the bottom of the side panel, so a
+  // visible bar always implies an expanded panel (no floating tab any more).
+  if (audioBarOpen) setSidebarCollapsed(false);
 }
 
 function setSidebarCollapsed(collapsed) {
@@ -246,6 +304,12 @@ function saveLocal() {
       splitRatio: state.splitRatio,
     }));
   } catch (e) { /* ignore */ }
+  // Gate 14A: the chosen profile survives a reload (per browser, not per DB).
+  try {
+    localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify({
+      id: state.profileId, name: state.profileName,
+    }));
+  } catch (e) { /* ignore */ }
 }
 
 function loadLocal() {
@@ -266,6 +330,17 @@ function loadLocal() {
     state.splitRatio = clamp(Number(state.splitRatio) || 50, 20, 80);
     if (!["cursor", "pen", "highlighter", "eraser", "text"].includes(state.tool)) state.tool = "cursor";
   } catch (e) { /* ignore corrupt storage */ }
+  try {
+    const raw = localStorage.getItem(PROFILE_STORE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && typeof p.id === "string" && p.id) {
+        state.profileId = p.id;
+        state.profileName = typeof p.name === "string" && p.name ? p.name : p.id;
+      }
+    }
+  } catch (e) { /* ignore corrupt storage */ }
+  setApiProfile(state.profileId);
 }
 
 function status(msg) {
@@ -277,7 +352,7 @@ function status(msg) {
 
 /* --------------------------------------------------------------- level load */
 async function loadLevels() {
-  const res = await fetch("/api/levels");
+  const res = await apiFetch("/api/levels");
   const levels = await res.json();
   el.levelSelect.innerHTML = "";
   for (const lvl of levels) {
@@ -299,7 +374,7 @@ async function loadLevels() {
 async function loadLevel(levelId) {
   // Gate 7: a slow earlier request must never clobber a newer level.
   const seq = ++levelLoadSeq;
-  const res = await fetch(`/api/levels/${encodeURIComponent(levelId)}`);
+  const res = await apiFetch(`/api/levels/${encodeURIComponent(levelId)}`);
   if (!res.ok) { status(`Could not load level ${levelId} (HTTP ${res.status}).`); return; }
   const data = await res.json();
   if (seq !== levelLoadSeq) return;
@@ -317,6 +392,7 @@ async function loadLevel(levelId) {
   syncViewButtons();
   syncToolButtons();
   syncScopeButtons();
+  syncBookState();
   initBookPages();
   applyBookState();
   updateCalibrateBtn();
@@ -327,6 +403,8 @@ async function loadLevel(levelId) {
   syncUnitForCurrentPage();
   renderSidebar();
   if (state.splitActive) renderSplitPages();
+  syncBookmarkButton();
+  applyTeacherLockUI();
 }
 
 function fillUnits() {
@@ -343,13 +421,139 @@ function unitInfo(unitId) {
   return (manifest && (manifest.units || []).find((u) => u.unit_id === unitId)) || null;
 }
 
+/* ------------------------------------------------------- printed page numbers
+ * Gate 14H: the PDF page is not the number printed in the corner of the sheet.
+ * The covers sit in front of the numbered block, so ``offset = pdf - printed``:
+ * +2 in 05/06 (two cover pages) and +1 in 01..04, 07, 08.
+ *
+ * Gate 14-Fix (v1.3.1): the offset belongs to ONE book.  It is read from
+ * ``state.bookState[book].page_offset`` — the manifest's per-book calibration —
+ * so switching to the Workbook can never drag the Student's Book shift along. */
+const FIRST_UNIT_PRINTED_PAGE = 8;
+
+// Mirror manifest.book_state (sb/wb/tg) into state.bookState.  Called after
+// every loadLevel()/calibrate() so the pager and the jump pins stay per-book.
+function syncBookState() {
+  const bs = (manifest && manifest.book_state) || {};
+  state.bookState = { sb: {}, wb: {}, tg: {} };
+  for (const b of ["sb", "wb", "tg"]) {
+    const entry = bs[b] || {};
+    const raw = entry.page_offset;
+    state.bookState[b] = {
+      page_offset: (raw != null && Number.isFinite(Number(raw)))
+        ? Math.max(0, Math.round(Number(raw))) : null,
+      last_page: entry.last_page != null ? Number(entry.last_page) : null,
+    };
+  }
+}
+
+function bookOffset(book) {
+  const b = book || state.book;
+  if (!manifest) return 0;
+  // 1) calibrated offset of *this* book only (never the other book's).
+  const stored = (state.bookState && state.bookState[b] || {}).page_offset;
+  if (stored != null && Number.isFinite(Number(stored))) {
+    return Math.max(0, Math.round(Number(stored)));
+  }
+  // 2) uncalibrated: derive it from this book's own first unit page.
+  const first = (manifest.units || [])[0] || null;
+  const field = UNIT_FIELD[b];
+  const start = first && field ? first[field] : null;
+  if (start != null && Number.isFinite(Number(start))) {
+    return Math.max(0, Math.round(Number(start)) - FIRST_UNIT_PRINTED_PAGE);
+  }
+  // 3) Workbook without calibrated page starts: the mirrored contents table.
+  if (b === "wb" && first) {
+    const wbStart = wbStartFor(first.unit_id);
+    if (wbStart != null) return Math.max(0, wbStart - FIRST_UNIT_PRINTED_PAGE);
+  }
+  return 0;
+}
+
+function pdfToBookPage(pdfPage, book) {
+  const p = Math.round(Number(pdfPage) || 0);
+  return p - bookOffset(book);
+}
+
+function bookToPdfPage(bookPage, book) {
+  const p = Math.round(Number(bookPage) || 0);
+  return p + bookOffset(book);
+}
+
+// The first PDF pages are the cover: they have no printed number, so the pager
+// keeps the PDF number and flags it with a "Cover" chip.
+function isCoverPdfPage(pdfPage, book) {
+  const offset = bookOffset(book);
+  return offset > 0 && Math.round(Number(pdfPage) || 0) <= offset;
+}
+
 // Page of a unit in the currently open book, falling back to the TG page.
 function unitPageFor(unitId) {
+  const direct = unitStartInBook(unitId, state.book);
+  if (direct != null) return direct;
   const unit = unitInfo(unitId);
-  if (!unit) return null;
-  if (state.book === "tg") return unit.tg_page_start;
-  if (state.book === "wb") return unit.wb_page_start || unit.tg_page_start;
-  return unit.sb_page_start || unit.tg_page_start;
+  return unit ? unit.tg_page_start : null;
+}
+
+/* Gate 14-UX: switching SB <-> WB <-> TG keeps the reader on the same unit.
+ * Levels 01..04 carry exact `wb_page_start` values in the manifest; 05/06 were
+ * indexed without them, so their Workbook contents map is mirrored here
+ * (PDF page = the printed page in the corner + the two cover sheets). */
+const WB_UNIT_FALLBACK = {
+  "05_intermediate_plus": {
+    "1A": 6, "1B": 9, "2A": 14, "2B": 17, "3A": 20, "3B": 23,
+    "4A": 28, "4B": 31, "5A": 34, "5B": 37, "6A": 42, "6B": 45,
+    "7A": 48, "7B": 51, "8A": 56, "8B": 59, "9A": 62, "9B": 65,
+    "10A": 70, "10B": 73,
+  },
+  "06_upper_intermediate": {
+    "1A": 6, "1B": 9, "2A": 14, "2B": 17, "3A": 20, "3B": 23,
+    "4A": 28, "4B": 31, "5A": 34, "5B": 37, "6A": 42, "6B": 45,
+    "7A": 48, "7B": 51, "8A": 56, "8B": 59, "9A": 62, "9B": 65,
+    "10A": 70, "10B": 73,
+  },
+};
+
+/* Gate 14-Fix: 07/08 ship no Workbook map either.  Those Workbooks are the same
+ * shape as the 76-page template (20 half-units), so the template is scaled to
+ * the real page count — enough for the unit selector and the keys to follow the
+ * page monotonically instead of freezing on the unit the reader started from. */
+const WB_TEMPLATE_PAGES = 76;
+const WB_TEMPLATE = {
+  "1A": 6, "1B": 9, "2A": 14, "2B": 17, "3A": 20, "3B": 23,
+  "4A": 28, "4B": 31, "5A": 34, "5B": 37, "6A": 42, "6B": 45,
+  "7A": 48, "7B": 51, "8A": 56, "8B": 59, "9A": 62, "9B": 65,
+  "10A": 70, "10B": 73,
+};
+
+// Workbook page of `unitId` without any manifest data: the exact mirrored map
+// for 05/06, else the scaled 76-page template.  Returns null only when the unit
+// has no template row at all.
+function wbStartFor(unitId) {
+  const exact = WB_UNIT_FALLBACK[state.levelId];
+  if (exact && exact[unitId] != null && Number.isFinite(Number(exact[unitId]))) {
+    return Math.round(Number(exact[unitId]));
+  }
+  const base = WB_TEMPLATE[unitId];
+  if (base == null) return null;
+  const pages = pageCount("wb");
+  const scale = pages > 0 ? pages / WB_TEMPLATE_PAGES : 1;
+  return clamp(Math.round(base * scale), 1, Math.max(1, pages));
+}
+
+// First page of `unitId` in `book` — the manifest field when it exists, else the
+// Workbook fallbacks above.  null means "this book has no page for that unit".
+function unitStartInBook(unitId, book) {
+  const field = UNIT_FIELD[book];
+  const unit = unitInfo(unitId);
+  if (unit && field) {
+    const direct = unit[field];
+    if (direct != null && Number.isFinite(Number(direct))) {
+      return Math.round(Number(direct));
+    }
+  }
+  if (book === "wb") return wbStartFor(unitId);
+  return null;
 }
 
 // Jump the main viewer to the first page of a unit (used when the unit
@@ -370,16 +574,49 @@ function activeUnit() {
 
 const UNIT_FIELD = { sb: "sb_page_start", wb: "wb_page_start", tg: "tg_page_start" };
 
-// Which unit does a given page belong to?  Works whenever the book carries real
-// page starts (TOC-derived for 01/02/04, calibrated for 03 and 05..08) — we do
-// NOT require a user offset to exist, which is what used to freeze the unit.
-function detectUnitForPage(book, page) {
-  if (!manifest) return null;
+// Unit start pages for one book, sorted.  Gate 14-Fix: the Workbook is never
+// allowed to come back empty — after the manifest map and the mirrored tables it
+// falls back to a proportional split of the TG pages, then to an even split, so
+// detectUnitForPage() always has something to switch on.
+function unitStarts(book) {
   const field = UNIT_FIELD[book] || "sb_page_start";
-  const cands = (manifest.units || [])
-    .map((u) => ({ id: u.unit_id, start: u[field] }))
-    .filter((c) => c.start != null)
+  const units = (manifest ? (manifest.units || []) : []);
+  const clean = (arr) => arr
+    .filter((c) => c.start != null && Number.isFinite(Number(c.start)))
+    .map((c) => ({ id: c.id, start: Math.round(Number(c.start)) }))
     .sort((a, b) => a.start - b.start);
+
+  const direct = clean(units.map((u) => ({
+    id: u.unit_id,
+    start: (book === "wb" && u[field] == null) ? null : u[field],
+  })));
+  if (direct.length) return direct;
+
+  if (book === "wb") {
+    const mirrored = clean(units.map((u) => ({ id: u.unit_id, start: wbStartFor(u.unit_id) })));
+    if (mirrored.length === units.length && mirrored.length) return mirrored;
+
+    const pages = pageCount("wb");
+    const tgPages = pageCount("tg");
+    const fromTg = clean(units.map((u) => ({
+      id: u.unit_id,
+      start: (u.tg_page_start != null && tgPages > 0)
+        ? clamp(Math.round(Number(u.tg_page_start) * (pages / tgPages)), 1, Math.max(1, pages))
+        : null,
+    })));
+    if (fromTg.length) return fromTg;
+
+    const n = units.length;
+    if (n && pages > 0) {
+      return units.map((u, i) => ({
+        id: u.unit_id, start: clamp(1 + Math.round(i * (pages - 1) / n), 1, pages),
+      }));
+    }
+  }
+  return [];
+}
+
+function unitAtPage(cands, page) {
   let chosen = null;
   for (const c of cands) {
     if (c.start <= page) chosen = c.id;
@@ -388,15 +625,67 @@ function detectUnitForPage(book, page) {
   return chosen;
 }
 
+// Which unit does a given page belong to?  Works whenever the book carries real
+// page starts (TOC-derived for 01/02/04, calibrated for 03 and 05..08) — we do
+// NOT require a user offset to exist, which is what used to freeze the unit.
+//
+// Gate 14G: the back-of-book Grammar Bank pages sit far past the last unit, so
+// the naive lookup snapped them to the *last* unit (9B's bank page became
+// 10B).  Those pages carry a reverse [↪ p.93] jump pin back to their unit; the
+// server ships that as ``manifest.jump_back``.  When there is no reverse pin we
+// keep the unit the reader is already on instead of jumping forward.
+function detectUnitForPage(book, page) {
+  if (!manifest) return null;
+  const cands = unitStarts(book);
+  if (!cands.length) return null;
+  const lastStart = cands[cands.length - 1].start;
+  if (book === "sb" && page >= lastStart + 6) {
+    const jb = manifest.jump_back || {};
+    const back = jb[String(page)];
+    if (back != null && back < lastStart + 6) {
+      const unit = unitAtPage(cands, back);
+      if (unit) return unit;
+    }
+    return el.unitSelect.value || null;
+  }
+  // Gate 14-Fix: pages in front of the first unit (covers, contents) belong to
+  // the first unit — never `null`, which used to leave the previous book's unit
+  // stuck in the header while paging through the Workbook.
+  return unitAtPage(cands, Math.round(Number(page) || 0)) || cands[0].id;
+}
+
+// True when the current Student-Book page is a Grammar Bank page (back matter
+// reached through a reverse jump pin).
+function isGrammarBankPage() {
+  if (!manifest || state.book !== "sb") return false;
+  const cands = unitStarts("sb");
+  if (!cands.length) return false;
+  const lastStart = cands[cands.length - 1].start;
+  if (state.page < lastStart + 6) return false;
+  const jb = manifest.jump_back || {};
+  return jb[String(state.page)] != null;
+}
+
 // Keep #unit-select (and the Audio / Video / Keys tabs) in step with the page.
+let lastBankPageKey = null;
 function syncUnitForCurrentPage() {
   const detected = detectUnitForPage(state.book, state.page);
-  if (!detected || detected === el.unitSelect.value) return;
-  const opt = Array.from(el.unitSelect.options).find((o) => o.value === detected);
-  if (!opt) return;
-  el.unitSelect.value = detected;
-  renderSidebar();
-  if (state.splitActive && state.splitAuto) splitGotoUnit(detected);
+  let changed = false;
+  if (detected && detected !== el.unitSelect.value) {
+    const opt = Array.from(el.unitSelect.options).find((o) => o.value === detected);
+    if (opt) {
+      el.unitSelect.value = detected;
+      changed = true;
+    }
+  }
+  // Gate 14G: entering/leaving a Grammar Bank page must re-render the Keys tab
+  // even when the unit did not change, so the GRAMMAR BANK section auto-opens.
+  const bankKey = isGrammarBankPage() ? `${state.book}:${state.page}` : null;
+  if (changed || bankKey !== lastBankPageKey) {
+    lastBankPageKey = bankKey;
+    renderSidebar();
+  }
+  if (changed && state.splitActive && state.splitAuto) splitGotoUnit(detected);
 }
 
 function pageCount(book) {
@@ -407,7 +696,7 @@ function pageCount(book) {
 
 function initBookPages() {
   bookPages = {};
-  const bs = (manifest && manifest.book_state) || {};
+  const bs = state.bookState || {};
   for (const book of Object.keys((manifest && manifest.books) || {})) {
     bookPages[book] = (bs[book] && bs[book].last_page) || 1;
   }
@@ -465,9 +754,21 @@ function syncZoomButtons() {
 function updatePager() {
   const total = pageCount();
   state.page = clamp(state.page, 1, total);
-  el.pageTotal.textContent = "/ " + total;
-  el.pageInput.value = String(state.page);
-  el.pageInput.max = String(total);
+  const offset = bookOffset();
+  const cover = offset > 0 && state.page <= offset;
+  const shown = cover ? state.page : state.page - offset;   // pdfToBookPage()
+  const shownTotal = total - offset;
+  el.pageTotal.textContent = "/ " + shownTotal;
+  el.pageInput.value = String(shown);
+  el.pageInput.max = String(shownTotal);
+  el.pageInput.title = cover
+    ? `Cover — PDF page ${state.page} of ${total}`
+    : `Printed page ${shown} (PDF page ${state.page} of ${total})`;
+  el.pageInput.classList.toggle("is-cover", cover);
+  if (el.pageCover) {
+    el.pageCover.textContent = "Cover";
+    el.pageCover.classList.toggle("hidden", !cover);
+  }
   el.prevPage.disabled = state.page <= 1;
   el.nextPage.disabled = state.page >= total;
 }
@@ -481,7 +782,7 @@ function schedulePageSave() {
 async function savePageNow() {
   if (!state.levelId) return;
   try {
-    await fetch(`/api/state/${encodeURIComponent(state.levelId)}/${state.book}/page`, {
+    await apiFetch(`/api/state/${encodeURIComponent(state.levelId)}/${state.book}/page`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ last_page: state.page }),
@@ -499,22 +800,54 @@ function gotoPage(n, fromInput) {
   syncUnitForCurrentPage();
   schedulePageSave();
   saveLocal();
+  syncBookmarkButton();
+}
+
+/* Gate 14E: a far manual jump (typed page, Diff > 3) behaves like a jump pin —
+ * the old page is remembered so the floating "↩ Back to p.XX" can return. */
+const MANUAL_BACK_THRESHOLD = 3;
+
+/* Gate 14H: the number typed in #page-input is the *printed* page, so it has to
+ * be converted back to a PDF page before the viewer moves (157 + 2 = 159). */
+function gotoPageTyped(raw) {
+  const total = pageCount();
+  const typed = Math.round(Number(raw) || 1);
+  const target = clamp(bookToPdfPage(typed), 1, total);
+  if (Math.abs(target - state.page) > MANUAL_BACK_THRESHOLD) {
+    window._navHistory.push({ page: state.page, book: state.book, levelId: state.levelId });
+    updateBackButton();
+  }
+  gotoPage(target, true);
 }
 
 function setBook(book) {
   if (!manifest || !manifest.books || !manifest.books[book]) return;
   if (book === state.book) return;
+  // Gate 14-UX: remember the unit the reader is on, then land on that same
+  // unit's first page in the new book (6A in the SB -> 6A in the WB/TG).
+  const unitId = activeUnit();
+  const jumpTo = unitId ? unitStartInBook(unitId, book) : null;
   finishAllTextEditing();
   bookPages[state.book] = state.page;
   savePageNow();
   state.book = book;
-  state.page = clamp(bookPages[book] || 1, 1, pageCount());
+  if (jumpTo != null && jumpTo >= 1 && jumpTo <= pageCount()) {
+    state.page = jumpTo;
+  } else {
+    state.page = clamp(bookPages[book] || 1, 1, pageCount());
+  }
+  bookPages[book] = state.page;
+  clearNavHistory();
   syncBookButtons();
   updateCalibrateBtn();
   renderPages();
   syncUnitForCurrentPage();
   renderSidebar();
+  status(jumpTo != null
+    ? `${book.toUpperCase()} · unit ${unitId} starts on page ${state.page}.`
+    : `${book.toUpperCase()} · page ${state.page}.`);
   saveLocal();
+  syncBookmarkButton();
 }
 
 function setView(v) {
@@ -558,10 +891,10 @@ function renderPages() {
     img.alt = `${state.book.toUpperCase()} page ${page}`;
     img.draggable = false;
     img.dataset.scale = String(baseScale);
-    img.addEventListener("load", () => {
+    on(img, "load", () => {
       if (!aspect && img.naturalHeight) { aspect = img.naturalWidth / img.naturalHeight; relayout(); }
     });
-    img.addEventListener("error", () => { status(`Failed to render ${state.book.toUpperCase()} page ${page}.`); });
+    on(img, "error", () => { status(`Failed to render ${state.book.toUpperCase()} page ${page}.`); });
     img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${baseScale}`;
     wrap.appendChild(img);
 
@@ -569,7 +902,7 @@ function renderPages() {
       levelId: state.levelId, book: state.book, page, tool: state.tool,
       color: state.color, size: state.size,
       getMode: () => (pendingPin ? "pin" : state.tool),
-      onPinActivate: (pin) => onPinActivate(pin),
+      onPinActivate: (pin, e) => onPinActivate(pin, e),
       onPinDelete: (pin) => onPinDelete(pin),
       onFocus: () => { activeAnno = anno; },
       onDirty: () => { activeAnno = anno; },
@@ -587,7 +920,7 @@ function renderPages() {
     });
     textLayers.push(tlayer);
 
-    wrap.addEventListener("click", (e) => onPageClick(e, wrap, anno, tlayer));
+    on(wrap, "click", (e) => onPageClick(e, wrap, anno, tlayer));
     el.pages.appendChild(wrap);
 
     anno.load();
@@ -717,9 +1050,13 @@ function compactVideoLabel(v) {
   return m ? `${m[1]}·${m[2]}` : compact;
 }
 
-async function onPinActivate(pin) {
+async function onPinActivate(pin, event) {
   // UX fix: a pin click plays its media with ANY tool selected (the badge
   // stops propagation on pointerdown, so no stroke/text box is created).
+  if (pin.media_type === "jump") {
+    jumpToPinPage(pin, event);
+    return;
+  }
   if (pin.media_type === "audio") {
     const a = audioById.get(pin.media_id);
     if (a) playAudio(a);
@@ -729,9 +1066,74 @@ async function onPinActivate(pin) {
   }
 }
 
+/* Gate 14B: [↪ p.XXX] jump pins.  Ctrl/Cmd-click (or an already open
+ * Split-View) opens the target in the right-hand pane; a plain click records
+ * the current page in window._navHistory and moves the left pane. */
+function jumpToPinPage(pin, event) {
+  const match = /^p_(\d+)$/.exec(String(pin.media_id || ""));
+  if (!match) return;
+  const target = Number(match[1]);
+  if (!Number.isFinite(target)) return;
+  const wantsSplit = !!(event && (event.ctrlKey || event.metaKey)) || state.splitActive;
+  if (wantsSplit) {
+    if (state.splitActive) {
+      state.splitBook = state.book;
+      state.splitPage = target;
+      state.splitAuto = false;
+      syncSplitAutoButton();
+      syncSplitBookButtons();
+      renderSplitPages();
+    } else {
+      openSplitAt(state.book, target);
+    }
+    return;
+  }
+  // Gate 14-Fix: a *return* pin (a [↪ p.XX] badge that points back up the book,
+  // e.g. the one on a Grammar Bank page) is itself the way back.  Clicking it
+  // clears the jump history and hides the floating Back button instead of
+  // stacking yet another entry on the stack.
+  if (target <= state.page) {
+    window._navHistory = [];
+  } else {
+    window._navHistory.push({ page: state.page, book: state.book, levelId: state.levelId });
+  }
+  updateBackButton();
+  gotoPage(target);
+}
+
+function updateBackButton() {
+  const history = window._navHistory || [];
+  if (!history.length) {
+    el.backBtn.classList.add("hidden");
+    return;
+  }
+  const last = history[history.length - 1];
+  // Gate 14H: the button must repeat the number printed in the corner of the
+  // sheet (p.93), not the raw PDF page (95), so it matches the jump pin label.
+  // Cover pages have no printed number, so they keep their PDF number.
+  const cover = isCoverPdfPage(last.page, last.book);
+  const printed = cover ? last.page : pdfToBookPage(last.page, last.book);
+  el.backBtn.textContent = `↩ Back to p.${printed}`;
+  el.backBtn.title = `Return to ${last.book.toUpperCase()} p.${printed} (PDF page ${last.page})`;
+  el.backBtn.classList.remove("hidden");
+}
+
+function goBack() {
+  const history = window._navHistory || [];
+  if (!history.length) { updateBackButton(); return; }
+  const last = history.pop();
+  gotoPage(last.page);
+  updateBackButton();
+}
+
+function clearNavHistory() {
+  window._navHistory = [];
+  updateBackButton();
+}
+
 async function onPinDelete(pin) {
   if (!window.confirm(`Delete pin "${pin.label || pin.media_id}"?`)) return;
-  try { await fetch(`/api/pins/${pin.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
+  try { await apiFetch(`/api/pins/${pin.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
   for (const a of annos) a.removePin(pin.id);
 }
 
@@ -767,7 +1169,7 @@ async function placePin(x, y, wrap, anno) {
   syncToolButtons();
   if (!pending) return;
   try {
-    const res = await fetch("/api/pins", {
+    const res = await apiFetch("/api/pins", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -788,6 +1190,35 @@ function finishAllTextEditing(save = true) {
 }
 
 /* ----------------------------------------------------------- media playback */
+/* Gate 14-UX: only one track may ever be audible.  A capture-phase `play`
+ * listener on the document pauses every other <audio>/<video> — the bottom
+ * player, the video modal, and any media a page might carry in the future. */
+function pauseOtherMedia(active) {
+  for (const node of document.querySelectorAll("audio, video")) {
+    if (node === active || node.paused) continue;
+    try { node.pause(); } catch (e) { /* ignore */ }
+  }
+}
+
+function setupMedia() {
+  // Gate 14-UX: only one track may ever be audible.  A capture-phase `play`
+  // listener catches the bottom player, the video modal and any <audio>/<video>
+  // a page might carry, and pauses every other one.
+  on(document, "play", (event) => {
+    const target = event.target;
+    if (!target) return;
+    const tag = String(target.tagName || "").toUpperCase();
+    if (tag !== "AUDIO" && tag !== "VIDEO") return;
+    pauseOtherMedia(target);
+    // The bottom player is docked in the side panel: playing a track must show
+    // that panel instead of leaving the bar hidden inside a collapsed column.
+    if (el.abAudio && target === el.abAudio) {
+      setAudioBar(true);
+      setSidebarCollapsed(false);
+    }
+  }, true);
+}
+
 function playAudio(audio) {
   el.abTitle.textContent = `${audio.label} · ${audio.unit_id || ""}`.trim();
   el.abAudio.src = mediaUrl(audio.rel_path);
@@ -805,10 +1236,14 @@ function openVideo(video) {
 }
 
 function closeVideo() {
+  // Gate 14-Fix: hiding the modal is unconditional and comes first — a stray
+  // `pause()` (or the global pauseOtherMedia interceptor) must never be able to
+  // keep the dialog on screen.
   el.videoModal.classList.add("hidden");
-  try { el.vmVideo.pause(); } catch (e) { /* ignore */ }
-  el.vmVideo.removeAttribute("src");
-  el.vmVideo.load();
+  if (el.vmVideo) {
+    try { el.vmVideo.pause(); } catch (e) { /* ignore */ }
+    try { el.vmVideo.currentTime = 0; } catch (e) { /* ignore */ }
+  }
 }
 
 /* ----------------------------------------------------------------- sidebar */
@@ -826,7 +1261,7 @@ function makeScopeToggle(kind) {
     btn.dataset.scope = scope;
     btn.textContent = scope === "unit" ? "Unit" : "All";
     btn.classList.toggle("active", state.scope[kind] === scope);
-    btn.addEventListener("click", () => {
+    on(btn, "click", () => {
       state.scope[kind] = scope;
       syncScopeButtons();
       if (kind === "audio") renderAudioPanel(); else renderVideoPanel();
@@ -933,14 +1368,14 @@ function renderAudioPanel() {
     play.title = "Play track";
     play.setAttribute("aria-label", "Play track");
     play.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 2.5 13 8 4 13.5Z" fill="currentColor"/></svg>';
-    play.addEventListener("click", () => playAudio(a));
+    on(play, "click", () => playAudio(a));
     btns.appendChild(play);
 
     const pin = document.createElement("button");
     pin.className = "pin-btn";
     pin.textContent = "📌";
     pin.title = "Place this track as a pin on the page";
-    pin.addEventListener("click", (e) => { e.stopPropagation(); startPinPlacement("audio", a.id, a.label || a.id); });
+    on(pin, "click", (e) => { e.stopPropagation(); startPinPlacement("audio", a.id, a.label || a.id); });
     btns.appendChild(pin);
 
     row.appendChild(btns);
@@ -961,7 +1396,7 @@ function renderAudioPanel() {
   }
 
   if (filterInput) {
-    filterInput.addEventListener("input", () => {
+    on(filterInput, "input", () => {
       state.filter.audio = filterInput.value.trim().toLowerCase();
       filterCards(el.tabAudio);
     });
@@ -1038,24 +1473,24 @@ function renderVideoPanel() {
     const open = document.createElement("button");
     open.className = "mini";
     open.textContent = "Open";
-    open.addEventListener("click", (e) => { e.stopPropagation(); openVideo(v); });
+    on(open, "click", (e) => { e.stopPropagation(); openVideo(v); });
     btns.appendChild(open);
 
     const pin = document.createElement("button");
     pin.className = "pin-btn";
     pin.textContent = "📌";
     pin.title = "Place this video as a pin on the page";
-    pin.addEventListener("click", (e) => { e.stopPropagation(); startPinPlacement("video", v.id, compactVideoLabel(v)); });
+    on(pin, "click", (e) => { e.stopPropagation(); startPinPlacement("video", v.id, compactVideoLabel(v)); });
     btns.appendChild(pin);
 
     row.appendChild(btns);
     card.appendChild(row);
-    card.addEventListener("click", () => openVideo(v));
+    on(card, "click", () => openVideo(v));
     el.tabVideo.appendChild(card);
   }
 
   if (filterInput) {
-    filterInput.addEventListener("input", () => {
+    on(filterInput, "input", () => {
       state.filter.video = filterInput.value.trim().toLowerCase();
       filterCards(el.tabVideo);
     });
@@ -1086,10 +1521,31 @@ function markNumbers(escaped) {
 export function formatAnswerKeyHtml(text) {
   if (!text) return '<div class="ak-empty">(no answer key for this book/level)</div>';
   const lines = String(text).split("\n").map((l) => l.trim());
-  const out = [];
+  const sections = [];
+  const loose = [];
+  let current = null;
+
+  const push = (html) => {
+    if (current) current.body.push(html);
+    else loose.push(html);
+  };
+
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
-    if (!line) { out.push('<div class="ak-gap"></div>'); continue; }
+    if (!line) { push('<div class="ak-gap"></div>'); continue; }
+
+    // Gate 14G: the Grammar Bank answers folded into the key are their own
+    // section ("GRAMMAR BANK 9B") — recognise them before the numbered headers.
+    let gb = line.match(/^GRAMMAR BANK\s+([0-9]{1,2}[A-C])$/i);
+    if (gb) {
+      current = {
+        head: `<span class="ak-htext">GRAMMAR BANK ${escapeHtml(gb[1].toUpperCase())}</span>`,
+        body: [],
+        cls: " ak-grammar",
+      };
+      sections.push(current);
+      continue;
+    }
 
     // Section header, e.g. "1 VOCABULARY FROM", "2 GRAMMAR", "3 PRONUNCIATION"
     let m = line.match(/^(\d+)\s+([A-Z][A-Z0-9&'’\/\- ]{2,})(.*)$/);
@@ -1104,20 +1560,38 @@ export function formatAnswerKeyHtml(text) {
         head += " " + nxt;
         i++;
       }
-      out.push(`<div class="ak-header"><span class="ak-hnum">${m[1]}</span>` +
-        `<span class="ak-htext">${markNumbers(escapeHtml(head))}</span></div>`);
+      current = {
+        head: `<span class="ak-hnum">${m[1]}</span>` +
+          `<span class="ak-htext">${markNumbers(escapeHtml(head))}</span>`,
+        body: [],
+      };
+      sections.push(current);
       continue;
     }
 
     // Sub-item row, e.g. "a  2  d   3  b"
     m = line.match(/^([a-z])\s+(.*)$/);
     if (m) {
-      out.push(`<div class="ak-row"><span class="ak-badge">${escapeHtml(m[1])}</span>` +
+      push(`<div class="ak-row"><span class="ak-badge">${escapeHtml(m[1])}</span>` +
         `<span class="ak-text">${markNumbers(escapeHtml(m[2]))}</span></div>`);
       continue;
     }
 
-    out.push(`<div class="ak-line">${markNumbers(escapeHtml(line))}</div>`);
+    push(`<div class="ak-line">${markNumbers(escapeHtml(line))}</div>`);
+  }
+
+  // Gate 14C: every section is a collapsed <details> micro-spoiler, so the
+  // sidebar shows a tidy list and only the section the student opens reveals
+  // its answers.
+  const out = [];
+  if (loose.length) {
+    out.push('<details class="ak-section">' +
+      '<summary class="ak-header"><span class="ak-htext">Answers</span></summary>' +
+      `<div class="ak-body">${loose.join("")}</div></details>`);
+  }
+  for (const sec of sections) {
+    out.push(`<details class="ak-section${sec.cls || ""}"><summary class="ak-header">${sec.head}</summary>` +
+      `<div class="ak-body">${sec.body.join("")}</div></details>`);
   }
   return out.join("");
 }
@@ -1204,6 +1678,16 @@ export function formatTranscriptHtml(text) {
 function renderKeysPanel() {
   el.tabKeys.innerHTML = "";
   if (!manifest) return;
+  if (manifest.keys_hidden) {
+    const h3 = document.createElement("h3");
+    h3.textContent = "Keys & Teacher's Guide";
+    el.tabKeys.appendChild(h3);
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "Answer keys and the Teacher's Guide are hidden in LAN Classroom mode.";
+    el.tabKeys.appendChild(empty);
+    return;
+  }
 
   const unitId = activeUnit();
   const unit = unitInfo(unitId);
@@ -1211,6 +1695,11 @@ function renderKeysPanel() {
   const h3 = document.createElement("h3");
   h3.textContent = `Keys & Teacher's Guide — ${unitId || ""}`;
   el.tabKeys.appendChild(h3);
+
+  // Gate 14-UX: the panel only offers the key of the book being read.  CSS
+  // hides the SB blocks while the WB is open (and vice versa); the TG shows
+  // both because it is the teacher's cross-reference.
+  el.tabKeys.dataset.book = state.book;
 
   if (!unit) {
     const empty = document.createElement("div");
@@ -1228,8 +1717,9 @@ function renderKeysPanel() {
   for (const [key, label] of [["sb", "SB Answer Key"], ["wb", "WB Answer Key"]]) {
     const btn = document.createElement("button");
     btn.className = "reveal-btn";
+    btn.dataset.keyBook = key;
     btn.textContent = "Reveal " + label;
-    btn.addEventListener("click", () => {
+    on(btn, "click", () => {
       const block = blocks[key];
       const hidden = block.classList.toggle("hidden");
       btn.textContent = (hidden ? "Reveal " : "Hide ") + label;
@@ -1241,7 +1731,7 @@ function renderKeysPanel() {
     const tgBtn = document.createElement("button");
     tgBtn.className = "reveal-btn";
     tgBtn.textContent = `Open TG page ${unit.tg_page_start}`;
-    tgBtn.addEventListener("click", () => {
+    on(tgBtn, "click", () => {
       if (!manifest.books || !manifest.books.tg) {
         window.alert("Teacher's Guide is not available for this level.");
         return;
@@ -1260,6 +1750,7 @@ function renderKeysPanel() {
   for (const [key, label] of [["sb", "Student's Book key"], ["wb", "Workbook key"]]) {
     const block = document.createElement("div");
     block.className = "key-block hidden";
+    block.dataset.keyBook = key;
     const h4 = document.createElement("h4");
     h4.textContent = label;
     block.appendChild(h4);
@@ -1270,14 +1761,37 @@ function renderKeysPanel() {
     blocks[key] = block;
     el.tabKeys.appendChild(block);
   }
+
+  // Gate 14-UX: only the key of the book being read is offered.  While the
+  // Workbook is open the Student's Book key is hidden (and vice versa); the
+  // Teacher's Guide keeps both, it is the cross-reference.  styles.css repeats
+  // this through [data-book] as a second line of defence.
+  if (state.book === "wb" || state.book === "sb") {
+    const other = state.book === "wb" ? "sb" : "wb";
+    if (blocks[other]) blocks[other].classList.add("hidden");
+    const otherBtn = actions.querySelector(
+      `button.reveal-btn[data-key-book="${other}"]`);
+    if (otherBtn) otherBtn.classList.add("hidden");
+  }
+
+  // Gate 14G: on a back-of-book Grammar Bank page, reveal the Student's Book
+  // key and auto-open its "GRAMMAR BANK <UNIT>" section.
+  if (isGrammarBankPage() && blocks.sb) {
+    blocks.sb.classList.remove("hidden");
+    const sbBtn = actions.querySelector("button.reveal-btn");
+    if (sbBtn) sbBtn.textContent = "Hide SB Answer Key";
+    const details = blocks.sb.querySelector("details.ak-grammar");
+    if (details) details.open = true;
+  }
 }
 
 /* ------------------------------------------------------------- calibration */
 function updateCalibrateBtn() {
   const units = (manifest && manifest.units) || [];
   const hasHint = units.some((u) => u.sb_printed_page_hint != null);
-  const bs = (manifest && manifest.book_state) || {};
-  const sbOffset = bs.sb ? bs.sb.page_offset : null;
+  // Gate 14-Fix: the SB offset comes from the SB slot of the per-book state.
+  const sbOffset = (state.bookState && state.bookState.sb)
+    ? state.bookState.sb.page_offset : null;
   // 01/02/04 carry exact TOC pages, so there is nothing to calibrate: hide ⌖.
   // 03 and 05..08 only know a printed-page hint -> show it, and light it up
   // blue while the book is still uncalibrated.
@@ -1290,7 +1804,7 @@ async function calibrate() {
   const unitId = activeUnit();
   if (!unitId) return;
   try {
-    const res = await fetch(`/api/levels/${encodeURIComponent(state.levelId)}/calibrate`, {
+    const res = await apiFetch(`/api/levels/${encodeURIComponent(state.levelId)}/calibrate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ book: "sb", unit_id: unitId, pdf_page: state.page }),
@@ -1299,6 +1813,7 @@ async function calibrate() {
     const data = await res.json();
     if (data.units) manifest.units = data.units;
     if (data.book_state) manifest.book_state = data.book_state;
+    syncBookState();
     fillUnits();
     el.unitSelect.value = unitId;
     updateCalibrateBtn();
@@ -1360,9 +1875,12 @@ function splitPageCount() {
 function updateSplitPager() {
   const total = splitPageCount();
   state.splitPage = clamp(state.splitPage, 1, total);
-  el.splitTotal.textContent = "/ " + total;
-  el.splitPage.value = String(state.splitPage);
-  el.splitPage.max = String(total);
+  // Gate 14H: the right pane follows the same printed numbering as the left.
+  const offset = bookOffset(state.splitBook);
+  const shown = state.splitPage <= offset ? state.splitPage : state.splitPage - offset;
+  el.splitTotal.textContent = "/ " + (total - offset);
+  el.splitPage.value = String(shown);
+  el.splitPage.max = String(total - offset);
   el.splitPrev.disabled = state.splitPage <= 1;
   el.splitNext.disabled = state.splitPage >= total;
 }
@@ -1393,7 +1911,7 @@ function renderSplitPages() {
   img.draggable = false;
   const scale = desiredSplitScale();
   img.dataset.scale = String(scale);
-  img.addEventListener("load", () => {
+  on(img, "load", () => {
     if (img.naturalHeight) { splitAspect = img.naturalWidth / img.naturalHeight; relayoutSplit(); }
   });
   img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${book}/page/${state.splitPage}?scale=${scale}`;
@@ -1493,7 +2011,7 @@ function showSetupError(msg) {
 
 async function fetchSetupStatus() {
   try {
-    const res = await fetch("/api/setup/status");
+    const res = await apiFetch("/api/setup/status");
     if (!res.ok) return null;
     return await res.json();
   } catch (e) {
@@ -1511,8 +2029,39 @@ async function openSetup(prefillRoot) {
     const st = await fetchSetupStatus();
     if (st && st.source_root) el.setupPath.value = st.source_root;
   }
+  const st = await fetchSetupStatus();
+  if (st) {
+    state.setupInfo = st;
+    if (el.setupTeacherLock) el.setupTeacherLock.checked = !!st.teacher_lock;
+  }
+  syncTeacherLockVisibility(st || state.setupInfo);
   el.setupModal.classList.remove("hidden");
   if (!el.setupPath.value) el.setupPath.focus();
+}
+
+/* Gate 14B: the toggle applies immediately on the server. */
+async function toggleTeacherLock() {
+  const enabled = !!el.setupTeacherLock.checked;
+  try {
+    const res = await apiFetch("/api/setup/teacher_lock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) {
+      el.setupTeacherLock.checked = !enabled;
+      showSetupError(`Could not change the classroom lock (HTTP ${res.status}).`);
+      return;
+    }
+    const data = await res.json();
+    if (state.setupInfo) state.setupInfo.teacher_lock = !!data.teacher_lock;
+    status(enabled
+      ? "LAN Classroom: answer keys and TG hidden from remote clients."
+      : "LAN Classroom: answer keys visible to remote clients.");
+  } catch (e) {
+    el.setupTeacherLock.checked = !enabled;
+    showSetupError("Could not change the classroom lock: " + e.message);
+  }
 }
 
 function closeSetup() {
@@ -1526,7 +2075,7 @@ async function setupBrowse() {
   // Gate 12: the finally block always restores the label to "Browse...".
   el.setupBrowse.textContent = "Opening…";
   try {
-    const res = await fetch("/api/setup/browse", {
+    const res = await apiFetch("/api/setup/browse", {
       method: "POST",
       // Gate 12: never let the button stick in "Opening..." forever.
       signal: AbortSignal.timeout(125000),
@@ -1568,7 +2117,7 @@ async function setupScan() {
   el.setupBarFill.style.width = "0%";
   el.setupStatus.textContent = "Starting…";
   try {
-    const res = await fetch("/api/setup/index", {
+    const res = await apiFetch("/api/setup/index", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ source_root: root }),
@@ -1620,6 +2169,421 @@ async function reloadLevels() {
   saveLocal();
 }
 
+/* -------------------------------------------------------- bookmarks (14A) */
+function currentBookmark() {
+  return state.bookmarks.find((b) =>
+    b.level_id === state.levelId && b.book === state.book && b.page === state.page) || null;
+}
+
+function syncBookmarkButton() {
+  const bm = currentBookmark();
+  el.bookmarkBtn.classList.toggle("bookmarked", !!bm);
+  el.bookmarkBtn.title = bm
+    ? `Bookmark: ${bm.title} — click to edit (Esc closes)`
+    : "Bookmark this page (★)";
+}
+
+function defaultBookmarkTitle() {
+  const unitId = detectUnitForPage(state.book, state.page);
+  const unit = unitId ? unitInfo(unitId) : null;
+  if (unit && unit.title) return `${unit.unit_id} · ${unit.title}`;
+  const lvl = el.levelSelect.selectedOptions[0];
+  const lvlName = (lvl && lvl.textContent) || state.levelId || "Page";
+  return `${lvlName} · ${state.book.toUpperCase()} p.${pdfToBookPage(state.page)}`;
+}
+
+function openBookmarkEditor(forBookmark) {
+  const bm = forBookmark || currentBookmark();
+  state.bmEditing = bm || null;
+  el.bmHead.textContent = bm ? "Edit bookmark" : "Bookmark this page";
+  el.bmTitle.value = bm ? bm.title : defaultBookmarkTitle();
+  el.bmNote.value = bm ? bm.note : "";
+  el.bmRemove.classList.toggle("hidden", !bm);
+  el.bookmarkModal.classList.remove("hidden");
+  try { (bm ? el.bmNote : el.bmTitle).focus(); } catch (e) { /* ignore */ }
+}
+
+function closeBookmarkModal() {
+  state.bmEditing = null;
+  el.bookmarkModal.classList.add("hidden");
+}
+
+async function refreshBookmarks() {
+  const pid = state.profileId;
+  try {
+    const res = await apiFetch("/api/bookmarks");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (pid !== state.profileId) return;      // profile changed mid-flight
+    state.bookmarks = Array.isArray(data.bookmarks) ? data.bookmarks : [];
+  } catch (e) {
+    return;
+  }
+  syncBookmarkButton();
+  updateSavedCount();
+  renderBookmarksList();
+}
+
+function updateSavedCount() {
+  if (!el.savedCount) return;
+  const n = Array.isArray(state.bookmarks) ? state.bookmarks.length : 0;
+  el.savedCount.textContent = String(n);
+  el.savedCount.classList.toggle("hidden", n === 0);
+}
+
+async function saveBookmark() {
+  const title = el.bmTitle.value.trim();
+  const note = el.bmNote.value;
+  if (!title) { el.bmTitle.focus(); return; }
+  try {
+    let res;
+    if (state.bmEditing) {
+      res = await apiFetch(`/api/bookmarks/${state.bmEditing.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, note }),
+      });
+    } else {
+      res = await apiFetch("/api/bookmarks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          level_id: state.levelId, book: state.book, page: state.page,
+          unit_id: detectUnitForPage(state.book, state.page),
+          title, note,
+        }),
+      });
+    }
+    if (!res.ok) { status(`Could not save the bookmark (HTTP ${res.status}).`); return; }
+    closeBookmarkModal();
+    await refreshBookmarks();
+    status("Bookmark saved.");
+  } catch (e) {
+    status("Could not save the bookmark: " + e.message);
+  }
+}
+
+async function removeBookmark() {
+  if (!state.bmEditing) return;
+  try {
+    const res = await apiFetch(`/api/bookmarks/${state.bmEditing.id}`, { method: "DELETE" });
+    if (!res.ok) { status(`Could not remove the bookmark (HTTP ${res.status}).`); return; }
+    closeBookmarkModal();
+    await refreshBookmarks();
+    status("Bookmark removed.");
+  } catch (e) {
+    status("Could not remove the bookmark: " + e.message);
+  }
+}
+
+function bookmarkBadge(b) {
+  const short = LEVEL_SHORT[b.level_id] || b.level_display_name || b.level_id;
+  const unit = b.unit_id ? ` · ${b.unit_id}` : "";
+  // Gate 14H: name the printed page (p.157) for the level that is open.  Other
+  // levels' offsets are not loaded, so their badges keep the raw PDF page.
+  const book = b.book || "sb";
+  const printed = b.level_id === state.levelId ? pdfToBookPage(b.page, book) : b.page;
+  return `${short} · ${book.toUpperCase()}${unit} · p.${printed}`;
+}
+
+function fillBookmarkLevelFilter() {
+  const keep = el.bmsLevel.value || "all";
+  el.bmsLevel.innerHTML = "";
+  const all = document.createElement("option");
+  all.value = "all";
+  all.textContent = "All Levels";
+  el.bmsLevel.appendChild(all);
+  for (const opt of el.levelSelect.options) {
+    const o = document.createElement("option");
+    o.value = opt.value;
+    o.textContent = opt.textContent;
+    el.bmsLevel.appendChild(o);
+  }
+  const values = Array.from(el.bmsLevel.options).map((o) => o.value);
+  el.bmsLevel.value = values.includes(keep) ? keep : "all";
+}
+
+// Gate 14G: the bookmark list is now the 4th sidebar tab ("★ Saved"), not a
+// modal.  Selecting the tab refreshes the level filter and the list.
+function openBookmarks() {
+  fillBookmarkLevelFilter();
+  renderBookmarksList();
+  refreshBookmarks();
+}
+
+function renderBookmarksList() {
+  const q = (el.bmsQ.value || "").trim().toLowerCase();
+  const level = el.bmsLevel.value || "all";
+  const items = state.bookmarks.filter((b) => {
+    if (level !== "all" && b.level_id !== level) return false;
+    if (!q) return true;
+    const hay = [b.title, b.note, b.unit_id, b.level_id, b.level_display_name, b.book]
+      .map((v) => String(v || "")).join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+
+  el.bmsList.innerHTML = "";
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "bms-empty";
+    empty.textContent = state.bookmarks.length
+      ? "No bookmarks match this filter."
+      : "No bookmarks yet. Open a page and press ★ to add the first one.";
+    el.bmsList.appendChild(empty);
+    return;
+  }
+
+  for (const b of items) {
+    const card = document.createElement("div");
+    card.className = "bm-card";
+    card.tabIndex = 0;
+    card.dataset.bookmarkId = String(b.id);
+
+    const head = document.createElement("div");
+    head.className = "bm-card-head";
+    const badge = document.createElement("span");
+    badge.className = "bm-badge";
+    badge.textContent = bookmarkBadge(b);
+    head.appendChild(badge);
+
+    const actions = document.createElement("span");
+    actions.className = "bm-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "bm-act";
+    edit.title = "Edit bookmark";
+    edit.textContent = "✎";
+    on(edit, "click", (e) => {
+      e.stopPropagation();
+      openBookmarkEditor(b);
+    });
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "bm-act danger";
+    del.title = "Delete bookmark";
+    del.textContent = "🗑";
+    on(del, "click", async (e) => {
+      e.stopPropagation();
+      if (!window.confirm(`Delete bookmark "${b.title}"?`)) return;
+      try {
+        const res = await apiFetch(`/api/bookmarks/${b.id}`, { method: "DELETE" });
+        if (res.ok) await refreshBookmarks();
+      } catch (err) { /* ignore */ }
+    });
+    actions.appendChild(edit);
+    actions.appendChild(del);
+    head.appendChild(actions);
+    card.appendChild(head);
+
+    const title = document.createElement("div");
+    title.className = "bm-title";
+    title.textContent = b.title;
+    card.appendChild(title);
+
+    if (b.note) {
+      const note = document.createElement("div");
+      note.className = "bm-note";
+      note.textContent = b.note;
+      card.appendChild(note);
+    }
+
+    on(card, "click", () => { jumpToBookmark(b); });
+    on(card, "keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jumpToBookmark(b); }
+    });
+    el.bmsList.appendChild(card);
+  }
+}
+
+async function jumpToBookmark(b) {
+  if (!b || !b.level_id) return;
+  if (b.level_id !== state.levelId) {
+    state.levelId = b.level_id;
+    el.levelSelect.value = b.level_id;
+    await loadLevel(b.level_id);
+  }
+  if (b.book && manifest && manifest.books && manifest.books[b.book]
+      && b.book !== state.book) {
+    setBook(b.book);
+  }
+  gotoPage(b.page);
+  saveLocal();
+  syncBookmarkButton();
+}
+
+/* --------------------------------------------------------- profiles (14A) */
+function updateProfileButton() {
+  el.profileName.textContent = state.profileName || "Default";
+  el.profileBtn.title = `Profile: ${state.profileName || "Default"}`;
+}
+
+function openProfiles() {
+  el.profilesModal.classList.remove("hidden");
+  loadProfiles();
+}
+
+function closeProfiles() {
+  el.profilesModal.classList.add("hidden");
+}
+
+async function loadProfiles() {
+  try {
+    const res = await apiFetch("/api/profiles");
+    if (!res.ok) return;
+    const data = await res.json();
+    state.profiles = Array.isArray(data.profiles) ? data.profiles : [];
+    el.profilesLan.classList.toggle("hidden", !data.lan_mode);
+  } catch (e) {
+    return;
+  }
+  renderProfilesList();
+}
+
+function renderProfilesList() {
+  el.profilesList.innerHTML = "";
+  for (const p of state.profiles) {
+    const row = document.createElement("div");
+    row.className = "profile-row" + (p.id === state.profileId ? " active" : "");
+    row.dataset.profileId = p.id;
+
+    const name = document.createElement("span");
+    name.className = "profile-row-name";
+    name.textContent = p.name;
+    row.appendChild(name);
+
+    const id = document.createElement("span");
+    id.className = "profile-row-id";
+    id.textContent = p.id;
+    row.appendChild(id);
+
+    if (p.id === state.profileId) {
+      const badge = document.createElement("span");
+      badge.className = "profile-badge";
+      badge.textContent = "active";
+      row.appendChild(badge);
+    }
+    if (p.id !== "default") {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "profile-del";
+      del.title = `Delete profile "${p.name}"`;
+      del.textContent = "✕";
+      on(del, "click", (e) => {
+        e.stopPropagation();
+        deleteProfileFromUI(p);
+      });
+      row.appendChild(del);
+    }
+
+    on(row, "click", () => switchProfile(p.id, p.name));
+    el.profilesList.appendChild(row);
+  }
+}
+
+async function createProfileFromUI() {
+  const name = el.profileNameInput.value.trim();
+  if (!name) { el.profileNameInput.focus(); return; }
+  try {
+    const res = await apiFetch("/api/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try { const j = await res.json(); if (j && j.detail) detail = j.detail; } catch (e) { /* ignore */ }
+      status("Could not create the profile: " + detail);
+      return;
+    }
+    const created = await res.json();
+    el.profileNameInput.value = "";
+    await switchProfile(created.id, created.name);
+  } catch (e) {
+    status("Could not create the profile: " + e.message);
+  }
+}
+
+async function deleteProfileFromUI(p) {
+  if (!p || p.id === "default") return;
+  if (!window.confirm(`Delete profile "${p.name}" and all of its progress?`)) return;
+  try {
+    const res = await apiFetch(`/api/profiles/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+    if (!res.ok) { status(`Could not delete the profile (HTTP ${res.status}).`); return; }
+    if (p.id === state.profileId) {
+      await switchProfile("default", "Default");
+    } else {
+      await loadProfiles();
+    }
+  } catch (e) {
+    status("Could not delete the profile: " + e.message);
+  }
+}
+
+async function switchProfile(profileId, name) {
+  const target = String(profileId || "default");
+  if (target === state.profileId) { closeProfiles(); return; }
+  state.profileId = target;
+  state.profileName = name || target;
+  setApiProfile(target);
+  try { localStorage.setItem(LAN_PICKED_KEY, "1"); } catch (e) { /* ignore */ }
+  updateProfileButton();
+  saveLocal();
+  closeProfiles();
+  state.bookmarks = [];
+  syncBookmarkButton();
+  status("");
+  if (state.levelId) await loadLevel(state.levelId);
+  await refreshBookmarks();
+  status(`Profile: ${state.profileName}`);
+}
+
+function syncTeacherLockVisibility(st) {
+  const isLan = !!(st && st.lan_mode === true);
+  if (el.setupTeacherLockRow) {
+    el.setupTeacherLockRow.classList.toggle("hidden", !isLan);
+  }
+}
+
+function applySetupVisibility() {
+  const st = state.setupInfo;
+  const hide = !!(st && st.is_local_client === false);
+  if (el.setupBtn) el.setupBtn.classList.toggle("hidden", hide);
+  syncTeacherLockVisibility(st);
+}
+
+/* Gate 14B: when the server stripped the answer keys for a remote student,
+ * hide the Keys & TG tab and the TG book buttons. */
+function applyTeacherLockUI() {
+  const hidden = !!(manifest && manifest.keys_hidden);
+  const units = (manifest && manifest.units) || [];
+  const hasKeys = units.some((u) => u.sb_answer_key || u.wb_answer_key);
+  const remote = !!(state.setupInfo && state.setupInfo.is_local_client === false);
+  // Local teachers keep the TG even for levels whose SB key is missing (06);
+  // remote students lose it when the lock stripped the keys.
+  const show = !hidden && (hasKeys || !remote);
+
+  const keysTab = document.querySelector('.tabs button[data-tab="keys"]');
+  if (keysTab) keysTab.classList.toggle("hidden", !show);
+  if (!show && keysTab && keysTab.classList.contains("active")) {
+    const audioTab = document.querySelector('.tabs button[data-tab="audio"]');
+    if (audioTab) audioTab.click();
+  }
+
+  const tgBtn = el.bookToggle.querySelector('button[data-book="tg"]');
+  if (tgBtn) tgBtn.classList.toggle("hidden", !show);
+  const splitTg = el.splitBook.querySelector('button[data-book="tg"]');
+  if (splitTg) splitTg.classList.toggle("hidden", !show);
+
+  if (!show && state.book === "tg" && manifest && manifest.books && manifest.books.sb) {
+    setBook("sb");
+  }
+  if (!show && state.splitActive && state.splitBook === "tg") {
+    state.splitBook = "sb";
+    syncSplitBookButtons();
+    renderSplitPages();
+  }
+}
+
 /* -------------------------------------------------------------- fullscreen */
 function toggleFullscreen() {
   if (!document.fullscreenElement) {
@@ -1645,7 +2609,10 @@ function applyDrawVisibility() {
 
 /* -------------------------------------------------------------- wire events */
 function wireEvents() {
-  el.levelSelect.addEventListener("change", async () => {
+  setupMedia();
+
+  on(el.levelSelect, "change", async () => {
+    clearNavHistory();
     await savePageNow();
     state.page = 1;
     state.levelId = el.levelSelect.value;
@@ -1653,47 +2620,52 @@ function wireEvents() {
     saveLocal();
   });
 
-  el.bookToggle.addEventListener("click", (e) => {
+  on(el.bookToggle, "click", (e) => {
     const btn = e.target.closest("button[data-book]");
     if (btn && !btn.disabled) setBook(btn.dataset.book);
   });
 
-  el.unitSelect.addEventListener("change", () => {
+  on(el.unitSelect, "change", () => {
+    clearNavHistory();
     gotoUnitPage(activeUnit());
     renderSidebar();
   });
-  el.calibrateBtn.addEventListener("click", calibrate);
+  on(el.calibrateBtn, "click", calibrate);
 
-  el.prevPage.addEventListener("click", () => gotoPage(state.page - state.view));
-  el.nextPage.addEventListener("click", () => gotoPage(state.page + state.view));
-  el.pageInput.addEventListener("change", () => gotoPage(el.pageInput.value, true));
-  el.pageInput.addEventListener("keydown", (e) => { if (e.key === "Enter") gotoPage(el.pageInput.value, true); });
+  on(el.prevPage, "click", () => gotoPage(state.page - state.view));
+  on(el.nextPage, "click", () => gotoPage(state.page + state.view));
+  on(el.pageInput, "change", () => gotoPageTyped(el.pageInput.value));
+  on(el.pageInput, "keydown", (e) => {
+    if (e.key === "Enter") gotoPageTyped(el.pageInput.value);
+  });
 
-  el.viewToggle.addEventListener("click", (e) => {
+  on(el.viewToggle, "click", (e) => {
     const btn = e.target.closest("button[data-view]");
     if (btn) setView(Number(btn.dataset.view));
   });
 
-  el.zoomIn.addEventListener("click", () => nudgeZoom(ZOOM_STEP_BUTTON));
-  el.zoomOut.addEventListener("click", () => nudgeZoom(-ZOOM_STEP_BUTTON));
-  el.zoomFit.addEventListener("click", () => setZoomMode("fit"));
-  el.zoomWidth.addEventListener("click", () => setZoomMode("width"));
+  on(el.zoomIn, "click", () => nudgeZoom(ZOOM_STEP_BUTTON));
+  on(el.zoomOut, "click", () => nudgeZoom(-ZOOM_STEP_BUTTON));
+  on(el.zoomFit, "click", () => setZoomMode("fit"));
+  on(el.zoomWidth, "click", () => setZoomMode("width"));
 
-  el.viewer.addEventListener("wheel", (e) => {
+  on(el.viewer, "wheel", (e) => {
     if (!e.ctrlKey) return;
     e.preventDefault();
     nudgeZoom(e.deltaY < 0 ? ZOOM_STEP_WHEEL : -ZOOM_STEP_WHEEL);
   }, { passive: false });
 
-  el.drawToggle.addEventListener("click", () => setDrawVisible(!state.drawVisible));
-  el.drawHide.addEventListener("click", () => setDrawVisible(false));
-  el.drawEdge.addEventListener("click", () => setDrawVisible(true));
+  on(el.drawToggle, "click", () => setDrawVisible(!state.drawVisible));
+  on(el.drawHide, "click", () => setDrawVisible(false));
+  on(el.drawEdge, "click", () => setDrawVisible(true));
 
-  el.splitToggle.addEventListener("click", toggleSplit);
-  el.fsBtn.addEventListener("click", toggleFullscreen);
-  document.addEventListener("fullscreenchange", () => el.fsBtn.classList.toggle("active", !!document.fullscreenElement));
+  on(el.splitToggle, "click", toggleSplit);
+  on(el.fsBtn, "click", toggleFullscreen);
+  on(document, "fullscreenchange", () => {
+    if (el.fsBtn) el.fsBtn.classList.toggle("active", !!document.fullscreenElement);
+  });
 
-  el.splitBook.addEventListener("click", (e) => {
+  on(el.splitBook, "click", (e) => {
     const btn = e.target.closest("button[data-book]");
     if (!btn) return;
     state.splitBook = btn.dataset.book;
@@ -1702,20 +2674,25 @@ function wireEvents() {
     if (state.splitAuto && splitGotoUnit(activeUnit())) return;
     renderSplitPages();
   });
-  el.splitPrev.addEventListener("click", () => { state.splitPage -= 1; renderSplitPages(); });
-  el.splitNext.addEventListener("click", () => { state.splitPage += 1; renderSplitPages(); });
-  el.splitPage.addEventListener("change", () => { state.splitPage = Number(el.splitPage.value) || 1; renderSplitPages(); });
-  el.splitSync.addEventListener("click", splitSyncUnit);
-  el.splitAuto.addEventListener("click", () => {
+  on(el.splitPrev, "click", () => { state.splitPage -= 1; renderSplitPages(); });
+  on(el.splitNext, "click", () => { state.splitPage += 1; renderSplitPages(); });
+  on(el.splitPage, "change", () => {
+    // Gate 14H: typed numbers are printed page numbers -> convert to PDF.
+    state.splitPage = clamp(bookToPdfPage(Number(el.splitPage.value) || 1, state.splitBook),
+                            1, splitPageCount());
+    renderSplitPages();
+  });
+  on(el.splitSync, "click", splitSyncUnit);
+  on(el.splitAuto, "click", () => {
     state.splitAuto = !state.splitAuto;
     syncSplitAutoButton();
     if (state.splitAuto) splitGotoUnit(activeUnit());
   });
 
-  el.splitZoomIn.addEventListener("click", () => nudgeSplitZoom(ZOOM_STEP_BUTTON));
-  el.splitZoomOut.addEventListener("click", () => nudgeSplitZoom(-ZOOM_STEP_BUTTON));
-  el.splitZoomFit.addEventListener("click", () => setSplitZoomMode("fit"));
-  el.splitViewer.addEventListener("wheel", (e) => {
+  on(el.splitZoomIn, "click", () => nudgeSplitZoom(ZOOM_STEP_BUTTON));
+  on(el.splitZoomOut, "click", () => nudgeSplitZoom(-ZOOM_STEP_BUTTON));
+  on(el.splitZoomFit, "click", () => setSplitZoomMode("fit"));
+  on(el.splitViewer, "wheel", (e) => {
     if (!e.ctrlKey) return;
     e.preventDefault();
     nudgeSplitZoom(e.deltaY < 0 ? ZOOM_STEP_WHEEL : -ZOOM_STEP_WHEEL);
@@ -1724,30 +2701,64 @@ function wireEvents() {
   wireSplitter();
   wireSidebarResize();
 
-  el.setupBtn.addEventListener("click", () => openSetup());
-  el.setupClose.addEventListener("click", closeSetup);
-  el.setupCancel.addEventListener("click", closeSetup);
-  el.setupBrowse.addEventListener("click", setupBrowse);
-  el.setupScan.addEventListener("click", setupScan);
-  el.setupPath.addEventListener("keydown", (e) => { if (e.key === "Enter") setupScan(); });
-  el.setupModal.addEventListener("click", (e) => { if (e.target === el.setupModal) closeSetup(); });
+  on(el.setupBtn, "click", () => openSetup());
+  on(el.setupClose, "click", closeSetup);
+  on(el.setupCancel, "click", closeSetup);
+  on(el.setupBrowse, "click", setupBrowse);
+  on(el.setupScan, "click", setupScan);
+  on(el.setupTeacherLock, "change", toggleTeacherLock);
+  on(el.setupPath, "keydown", (e) => { if (e.key === "Enter") setupScan(); });
+  on(el.setupModal, "click", (e) => { if (e.target === el.setupModal) closeSetup(); });
 
-  el.sidebarCollapse.addEventListener("click", () => setSidebarCollapsed(true));
-  el.sidebarEdge.addEventListener("click", () => setSidebarCollapsed(false));
+  // Gate 14A: bookmarks + profiles
+  on(el.bookmarkBtn, "click", () => openBookmarkEditor());
+  on(el.profileBtn, "click", openProfiles);
 
-  el.toolModes.addEventListener("click", (e) => {
+  on(el.bmSave, "click", saveBookmark);
+  on(el.bmRemove, "click", removeBookmark);
+  on(el.bmCancel, "click", closeBookmarkModal);
+  on(el.bmClose, "click", closeBookmarkModal);
+  on(el.bookmarkModal, "click", (e) => {
+    if (e.target === el.bookmarkModal) closeBookmarkModal();
+  });
+  on(el.bmTitle, "keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); saveBookmark(); }
+  });
+  on(el.bmNote, "keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveBookmark(); }
+  });
+
+  on(el.bmsQ, "input", renderBookmarksList);
+  on(el.bmsLevel, "change", renderBookmarksList);
+
+  on(el.profilesClose, "click", closeProfiles);
+  on(el.profilesModal, "click", (e) => {
+    if (e.target === el.profilesModal) closeProfiles();
+  });
+  on(el.profileCreateBtn, "click", createProfileFromUI);
+  on(el.profileNameInput, "keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); createProfileFromUI(); }
+  });
+
+  on(el.sidebarCollapse, "click", () => setSidebarCollapsed(true));
+  on(el.sidebarEdge, "click", () => setSidebarCollapsed(false));
+
+  on(el.toolModes, "click", (e) => {
     const btn = e.target.closest("button[data-tool]");
     if (btn) setTool(btn.dataset.tool);
   });
-  el.toolColors.addEventListener("click", (e) => {
+  on(el.toolColors, "click", (e) => {
     const btn = e.target.closest("button[data-color]");
     if (!btn) return;
     state.color = btn.dataset.color;
     for (const a of annos) a.setColor(state.color);
+    // Gate 14-UX: picking a colour while the Cursor tool is active means the
+    // reader wants to draw right away — switch to the Pen.
+    if (state.tool === "cursor") setTool("pen");
     syncToolButtons();
     saveLocal();
   });
-  el.toolSizes.addEventListener("click", (e) => {
+  on(el.toolSizes, "click", (e) => {
     const btn = e.target.closest("button[data-size]");
     if (!btn) return;
     state.size = btn.dataset.size;
@@ -1756,54 +2767,55 @@ function wireEvents() {
     saveLocal();
   });
 
-  el.undoBtn.addEventListener("click", undoLast);
-  el.clearBtn.addEventListener("click", async () => {
+  on(el.undoBtn, "click", undoLast);
+  on(el.backBtn, "click", goBack);
+  on(el.clearBtn, "click", async () => {
     if (!window.confirm("Clear all drawings and text on this page?")) return;
     for (const a of annos) { a.clear(); await a.save(); }
     for (const t of textLayers) { await t.clearAll(); }
   });
 
   document.querySelectorAll(".tabs button").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    on(btn, "click", () => {
       document.querySelectorAll(".tabs button").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       for (const p of document.querySelectorAll(".tab-panel")) p.classList.remove("active");
       const panel = document.getElementById("tab-" + btn.dataset.tab);
       if (panel) panel.classList.add("active");
+      if (btn.dataset.tab === "saved") openBookmarks();
     });
   });
 
   document.querySelectorAll("#audio-bar .ab-controls button[data-rate]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    on(btn, "click", () => {
       el.abAudio.playbackRate = Number(btn.dataset.rate);
       document.querySelectorAll("#audio-bar .ab-controls button[data-rate]").forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
-  el.abBack.addEventListener("click", () => { el.abAudio.currentTime = Math.max(0, el.abAudio.currentTime - 5); });
-  el.abFwd.addEventListener("click", () => { el.abAudio.currentTime = el.abAudio.currentTime + 5; });
-  el.audioClose.addEventListener("click", () => setAudioBar(false));
-  el.audioEdge.addEventListener("click", () => setAudioBar(true));
+  on(el.abBack, "click", () => { el.abAudio.currentTime = Math.max(0, el.abAudio.currentTime - 5); });
+  on(el.abFwd, "click", () => { el.abAudio.currentTime = el.abAudio.currentTime + 5; });
+  on(el.audioClose, "click", () => setAudioBar(false));
 
-  el.vmClose.addEventListener("click", closeVideo);
-  el.videoModal.addEventListener("click", (e) => { if (e.target === el.videoModal) closeVideo(); });
+  on(el.vmClose, "click", closeVideo);
+  on(el.videoModal, "click", (e) => { if (e.target === el.videoModal) closeVideo(); });
   document.querySelectorAll("#video-modal .modal-controls button[data-rate]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    on(btn, "click", () => {
       el.vmVideo.playbackRate = Number(btn.dataset.rate);
       document.querySelectorAll("#video-modal .modal-controls button[data-rate]").forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
 
-  document.addEventListener("keydown", onKeyDown);
-  window.addEventListener("resize", scheduleRelayout);
+  on(document, "keydown", onKeyDown);
+  on(window, "resize", scheduleRelayout);
   // Gate 7: both viewers share one rAF-coalesced callback so resizing an
   // observed element can never re-enter the observer in the same frame.
-  new ResizeObserver(scheduleRelayout).observe(el.viewer);
-  new ResizeObserver(scheduleRelayout).observe(el.splitViewer);
+  if (el.viewer) new ResizeObserver(scheduleRelayout).observe(el.viewer);
+  if (el.splitViewer) new ResizeObserver(scheduleRelayout).observe(el.splitViewer);
 }
 
 function wireSplitter() {
   let drag = null;
-  el.splitHandle.addEventListener("pointerdown", (e) => {
+  on(el.splitHandle, "pointerdown", (e) => {
     if (!state.splitActive) return;
     if (e.button != null && e.button !== 0) return;
     e.preventDefault();
@@ -1816,7 +2828,7 @@ function wireSplitter() {
       try { el.splitHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     }
   });
-  el.splitHandle.addEventListener("pointermove", (e) => {
+  on(el.splitHandle, "pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const total = Math.max(1, drag.vw + drag.sw);
     const dx = e.clientX - drag.x;
@@ -1837,13 +2849,13 @@ function wireSplitter() {
     relayout();
     relayoutSplit();
   };
-  el.splitHandle.addEventListener("pointerup", end);
-  el.splitHandle.addEventListener("pointercancel", end);
+  on(el.splitHandle, "pointerup", end);
+  on(el.splitHandle, "pointercancel", end);
 }
 
 function wireSidebarResize() {
   let drag = null;
-  el.sidebarHandle.addEventListener("pointerdown", (e) => {
+  on(el.sidebarHandle, "pointerdown", (e) => {
     if (state.sidebarCollapsed) return;
     if (e.button != null && e.button !== 0) return;
     e.preventDefault();
@@ -1855,7 +2867,7 @@ function wireSidebarResize() {
       try { el.sidebarHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     }
   });
-  el.sidebarHandle.addEventListener("pointermove", (e) => {
+  on(el.sidebarHandle, "pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x;
     state.sidebarW = clamp(Math.round(drag.w - dx), 280, 680);
@@ -1873,8 +2885,8 @@ function wireSidebarResize() {
     relayout();
     if (state.splitActive) relayoutSplit();
   };
-  el.sidebarHandle.addEventListener("pointerup", end);
-  el.sidebarHandle.addEventListener("pointercancel", end);
+  on(el.sidebarHandle, "pointerup", end);
+  on(el.sidebarHandle, "pointercancel", end);
 }
 
 function editableTarget(target) {
@@ -1893,6 +2905,8 @@ function onKeyDown(e) {
   if (e.key === "Escape" || e.code === "Escape") {
     if (!el.setupModal.classList.contains("hidden")) { closeSetup(); return; }
     if (!el.videoModal.classList.contains("hidden")) { closeVideo(); return; }
+    if (!el.bookmarkModal.classList.contains("hidden")) { closeBookmarkModal(); return; }
+    if (!el.profilesModal.classList.contains("hidden")) { closeProfiles(); return; }
     if (isPinning()) { cancelPin(); setTool("cursor"); return; }
     if (finishAllTextEditing()) return;
     if (state.tool !== "cursor") { setTool("cursor"); return; }
@@ -1915,6 +2929,8 @@ function onKeyDown(e) {
 /* ------------------------------------------------------------------- start */
 async function init() {
   loadLocal();
+  updateProfileButton();
+  updateBackButton();
   wireEvents();
   el.sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
   document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
@@ -1935,6 +2951,8 @@ async function init() {
 
   // Gate 6: first-run / empty library -> open the Library Setup dialog.
   const setup = await fetchSetupStatus();
+  state.setupInfo = setup;
+  applySetupVisibility();
   if (setup && (!setup.source_valid || setup.manifest_count === 0)) {
     await openSetup(setup.source_root || "");
   }
@@ -1942,7 +2960,16 @@ async function init() {
   const levels = await loadLevels();
   if (!levels) return;
   await loadLevel(state.levelId);
+  await refreshBookmarks();
   saveLocal();
+
+  // Gate 14A: in LAN mode every classroom computer must pick its own profile
+  // the first time it connects, so students never share one progress file.
+  let lanPicked = false;
+  try { lanPicked = !!localStorage.getItem(LAN_PICKED_KEY); } catch (e) { /* ignore */ }
+  if (setup && setup.lan_mode && !lanPicked && setup.source_valid) {
+    await openProfiles();
+  }
 }
 
 init().catch((err) => { status("Startup error: " + err.message); });

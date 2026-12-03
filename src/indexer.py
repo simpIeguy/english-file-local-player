@@ -21,9 +21,21 @@ import fitz  # PyMuPDF 2.x alias
 try:  # works with `python -m src.indexer`
     from .config import MANIFESTS_DIR, get_source_root
     from . import pdf_renderer
+    from .tg_answer_keys import extract_unit_answers
+    from .grammar_bank_keys import (
+        append_grammar_bank,
+        extract_grammar_bank_keys,
+        find_grammar_key_pdf,
+    )
 except ImportError:  # pragma: no cover - fallback for direct execution
     from config import MANIFESTS_DIR, get_source_root  # type: ignore
     import pdf_renderer  # type: ignore
+    from tg_answer_keys import extract_unit_answers  # type: ignore
+    from grammar_bank_keys import (  # type: ignore
+        append_grammar_bank,
+        extract_grammar_bank_keys,
+        find_grammar_key_pdf,
+    )
 
 
 # The library root is chosen at run time (env -> app_settings.json).  Indexing
@@ -558,6 +570,29 @@ def build_level(meta, source_root=None):
 
     # teacher's guide
     tg_info = index_tg(tg_pdf) if os.path.isfile(tg_pdf) else {}
+
+    # Gate 14F: 06 ships no published Student-Book answer key, so fall back to
+    # the inline ANSWERS blocks of the Teacher's Guide for the units the PDF
+    # did not cover.  Only empty fields are filled.
+    tg_units = sorted(
+        ((uid, info) for uid, info in tg_info.items() if info.get("page")),
+        key=lambda kv: kv[1]["page"],
+    )
+    for pos, (uid, info) in enumerate(tg_units):
+        if sb_map.get(uid):
+            continue
+        end = tg_units[pos + 1][1]["page"] if pos + 1 < len(tg_units) else None
+        text = extract_unit_answers(tg_pdf, info["page"], end)
+        if text:
+            sb_map[uid] = text
+
+    # Gate 14G: fold the Grammar Bank answers (``*answer_keys_grammar*.pdf``)
+    # into the matching unit keys under an explicit "GRAMMAR BANK <UNIT>"
+    # section, so the Keys & TG accordion lists them next to the lesson key.
+    grammar_pdf = find_grammar_key_pdf(level_dir)
+    if grammar_pdf:
+        for uid, gtext in extract_grammar_bank_keys(grammar_pdf).items():
+            sb_map[uid] = append_grammar_bank(sb_map.get(uid), uid, gtext)
 
     # units union (SB audio -> WB audio -> TG)
     unit_titles = OrderedDict()

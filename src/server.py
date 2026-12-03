@@ -12,22 +12,43 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 try:  # works with `python -m uvicorn src.server:app`
-    from .config import DATA_DIR, MANIFESTS_DIR, get_source_root, set_source_root
+    from .config import (
+        DATA_DIR,
+        MANIFESTS_DIR,
+        EF_HOST,
+        get_source_root,
+        get_teacher_lock,
+        is_lan_mode as _config_is_lan_mode,
+        lan_urls as _config_lan_urls,
+        set_source_root,
+        set_teacher_lock,
+    )
     from .textutil import clean_readable_text
     from . import db, pdf_renderer
 except ImportError:  # pragma: no cover - fallback for direct execution
-    from config import DATA_DIR, MANIFESTS_DIR, get_source_root, set_source_root  # type: ignore
+    from config import (  # type: ignore
+        DATA_DIR,
+        MANIFESTS_DIR,
+        EF_HOST,
+        get_source_root,
+        get_teacher_lock,
+        is_lan_mode as _config_is_lan_mode,
+        lan_urls as _config_lan_urls,
+        set_source_root,
+        set_teacher_lock,
+    )
     from textutil import clean_readable_text  # type: ignore
     import db  # type: ignore
     import pdf_renderer  # type: ignore
@@ -41,11 +62,113 @@ STATE_DB_PATH = Path(_override_db) if _override_db else (PROJECT_ROOT / "data" /
 
 MEDIA_TYPES = {"mp3": "audio/mpeg", "mp4": "video/mp4"}
 BOOK_KEYS = ("sb", "wb", "tg")
-MEDIA_KINDS = ("audio", "video")
+MEDIA_KINDS = ("audio", "video", "jump")
 
 # Open the state database and migrate any Gate 3 offsets once at import time.
 db.connect(STATE_DB_PATH)
 db.migrate_offsets_from_config(USER_CONFIG_PATH)
+
+
+# ---------------------------------------------------------------------------
+# Gate 14A (v1.3.0): LAN mode + per-profile request context
+# ---------------------------------------------------------------------------
+# ``EF_HOST`` (imported from config) is the address uvicorn binds to.  When it
+# is 0.0.0.0 / :: / a LAN IP the app runs in LAN mode and the library-setup
+# endpoints are restricted to the host computer.
+_LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+_LOCAL_ADDRESS_CACHE: dict = {"addresses": None}
+
+
+def _host_ipv4_addresses() -> frozenset:
+    """Every IPv4 address that belongs to this computer (cached once).
+
+    A teacher who opens ``http://192.168.100.5:8765`` on the machine that runs
+    the server is still *local*: the request arrives from one of the host's own
+    NIC addresses, not from loopback.  Without this the LAN Classroom lock
+    would hide the answer keys from the teacher's own browser.
+    """
+    cached = _LOCAL_ADDRESS_CACHE.get("addresses")
+    if cached is not None:
+        return cached
+    addresses = {"127.0.0.1"}
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addresses.add(str(info[4][0]))
+    except OSError:  # pragma: no cover - no DNS/hostname in a sandbox
+        pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            addresses.add(str(ip))
+    except OSError:  # pragma: no cover
+        pass
+    try:
+        for info in socket.getaddrinfo(None, 0, socket.AF_INET):
+            addresses.add(str(info[4][0]))
+    except OSError:  # pragma: no cover
+        pass
+    cached = frozenset(addresses)
+    _LOCAL_ADDRESS_CACHE["addresses"] = cached
+    return cached
+
+
+def reset_local_address_cache() -> None:
+    """Forget the cached host addresses (used by the verification suite)."""
+    _LOCAL_ADDRESS_CACHE["addresses"] = None
+
+
+def is_lan_mode() -> bool:
+    return _config_is_lan_mode(EF_HOST)
+
+
+def lan_urls() -> list[str]:
+    return _config_lan_urls(EF_HOST)
+
+
+def is_local_client(request: Request) -> bool:
+    """True for loopback *and* for the host's own LAN addresses.
+
+    Gate 14F: the teacher may open the player through the LAN URL printed by
+    ``Start_LAN_Server.bat`` (``http://192.168.x.x:8765``) on the same computer.
+    That request comes from one of the host's own NIC addresses, so it must not
+    be treated as a remote student.
+    """
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) if client is not None else None
+    if not host:
+        return False
+    host = str(host).strip()
+    if host.lower().startswith("::ffff:"):  # IPv4-mapped IPv6 peer
+        host = host[7:]
+    if host in _LOCAL_CLIENT_HOSTS:
+        return True
+    return host in _host_ipv4_addresses()
+
+
+def get_profile_id(request: Request) -> str:
+    """Active profile for a request: ``X-EF-Profile`` header or ``?profile=``.
+
+    Unknown/missing values silently fall back to the ``default`` profile, so a
+    stale browser cannot break the app after a profile was deleted.
+    """
+    raw = ""
+    try:
+        raw = request.headers.get("X-EF-Profile") or ""
+        if not raw:
+            raw = request.query_params.get("profile") or ""
+    except Exception:  # pragma: no cover - defensive
+        raw = ""
+    raw = str(raw).strip()
+    if not raw:
+        return db.DEFAULT_PROFILE_ID
+    return db.ensure_profile(raw)
+
+
+def _require_local(request: Request) -> None:
+    if not is_local_client(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Library setup is allowed only from the host computer",
+        )
 
 # --- background indexing state (Gate 6) ------------------------------------
 _index_lock = threading.RLock()
@@ -145,6 +268,40 @@ def _clean_unit(unit: dict) -> dict:
     return item
 
 
+def _jump_back_map(level_id: str, book: str = "sb") -> dict:
+    """Gate 14G: ``{page: target_page}`` for the shipped *reverse* jump pins.
+
+    A back-of-book Grammar Bank page carries a ``[↪ p.93]`` pin back to the unit
+    it belongs to.  The client reads this synchronous map to keep the unit
+    selector on that unit instead of falling through to the last unit of the
+    level when the reader opens a bank page.
+    """
+    level = db.load_default_pins().get(level_id) or {}
+    pages = level.get(book) or {}
+    out = {}
+    for page_str, pins in pages.items():
+        try:
+            page = int(page_str)
+        except (TypeError, ValueError):
+            continue
+        targets = []
+        for pin in pins or []:
+            if pin.get("media_type") != "jump":
+                continue
+            media_id = str(pin.get("media_id", ""))
+            if not media_id.startswith("p_"):
+                continue
+            try:
+                target = int(media_id[2:])
+            except ValueError:
+                continue
+            if target < page:
+                targets.append(target)
+        if targets:
+            out[page_str] = min(targets)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
@@ -203,18 +360,29 @@ def list_levels() -> list:
 
 
 @app.get("/api/levels/{level_id}")
-def get_level(level_id: str) -> dict:
+def get_level(level_id: str, request: Request) -> dict:
+    profile_id = get_profile_id(request)
     manifest = _load_manifest(level_id)
-    book_state = db.get_level_book_state(level_id)
+    book_state = db.get_level_book_state(level_id, profile_id=profile_id)
     sb_offset = book_state["sb"]["page_offset"]
 
     result = dict(manifest)
-    result["units"] = [_clean_unit(u) for u in _decorate_units(manifest, sb_offset)]
+    units = [_clean_unit(u) for u in _decorate_units(manifest, sb_offset)]
+    # Gate 14B: in LAN Classroom mode a remote student must never receive the
+    # answer keys.  The fields are physically removed from the payload.
+    keys_hidden = bool(get_teacher_lock() and not is_local_client(request))
+    if keys_hidden:
+        for unit in units:
+            unit["sb_answer_key"] = None
+            unit["wb_answer_key"] = None
+    result["units"] = units
     result["audio"] = [
         {**a, "transcript": clean_readable_text(a.get("transcript"))}
         for a in manifest.get("audio", [])
     ]
     result["book_state"] = book_state
+    result["keys_hidden"] = keys_hidden
+    result["jump_back"] = _jump_back_map(level_id, "sb")
     result["offsets"] = {
         b: st["page_offset"] for b, st in book_state.items() if st["page_offset"] is not None
     }
@@ -229,10 +397,11 @@ class LastPageBody(BaseModel):
 
 
 @app.put("/api/state/{level_id}/{book}/page")
-def put_last_page(level_id: str, book: str, body: LastPageBody) -> dict:
+def put_last_page(level_id: str, book: str, body: LastPageBody, request: Request) -> dict:
     _validate_target(level_id, book)
+    profile_id = get_profile_id(request)
     page = max(1, int(body.last_page))
-    state = db.set_last_page(level_id, book, page)
+    state = db.set_last_page(level_id, book, page, profile_id=profile_id)
     return {"level_id": level_id, "book": book, **(state or {"last_page": page, "page_offset": None})}
 
 
@@ -246,9 +415,10 @@ class CalibrateBody(BaseModel):
 
 
 @app.post("/api/levels/{level_id}/calibrate")
-def calibrate(level_id: str, body: CalibrateBody) -> dict:
+def calibrate(level_id: str, body: CalibrateBody, request: Request) -> dict:
     if body.book not in BOOK_KEYS:
         raise HTTPException(status_code=400, detail="unknown book")
+    profile_id = get_profile_id(request)
     manifest = _load_manifest(level_id)
     unit = next(
         (u for u in manifest.get("units", []) if u.get("unit_id") == body.unit_id),
@@ -261,9 +431,9 @@ def calibrate(level_id: str, body: CalibrateBody) -> dict:
         raise HTTPException(status_code=400, detail="unit has no printed page hint")
 
     offset = int(body.pdf_page) - int(hint)
-    db.set_page_offset(level_id, body.book, offset)
+    db.set_page_offset(level_id, body.book, offset, profile_id=profile_id)
 
-    book_state = db.get_level_book_state(level_id)
+    book_state = db.get_level_book_state(level_id, profile_id=profile_id)
     return {
         "level_id": level_id,
         "book": body.book,
@@ -287,10 +457,17 @@ def book_page(
     level_id: str,
     book: str,
     page_num: int,
+    request: Request,
     scale: float = Query(default=pdf_renderer.DEFAULT_SCALE),
 ) -> Response:
     if book not in BOOK_KEYS:
         raise HTTPException(status_code=400, detail="unknown book")
+    # Gate 14B: the Teacher's Guide itself is part of the lock.
+    if book == "tg" and get_teacher_lock() and not is_local_client(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Teacher's Guide is hidden in LAN Classroom mode",
+        )
     manifest = _load_manifest(level_id)
     info = (manifest.get("books") or {}).get(book)
     if not info or not info.get("rel_path"):
@@ -315,15 +492,18 @@ class StrokesBody(BaseModel):
 
 
 @app.get("/api/annotations/{level_id}/{book}/{page}")
-def get_annotations(level_id: str, book: str, page: int) -> dict:
+def get_annotations(level_id: str, book: str, page: int, request: Request) -> dict:
     _validate_target(level_id, book)
-    return {"strokes": db.get_strokes(level_id, book, page)}
+    profile_id = get_profile_id(request)
+    return {"strokes": db.get_strokes(level_id, book, page, profile_id=profile_id)}
 
 
 @app.put("/api/annotations/{level_id}/{book}/{page}")
-def put_annotations(level_id: str, book: str, page: int, body: StrokesBody) -> dict:
+def put_annotations(level_id: str, book: str, page: int, body: StrokesBody,
+                    request: Request) -> dict:
     _validate_target(level_id, book)
-    count = db.set_strokes(level_id, book, page, body.strokes)
+    profile_id = get_profile_id(request)
+    count = db.set_strokes(level_id, book, page, body.strokes, profile_id=profile_id)
     return {"ok": True, "count": count, "strokes": body.strokes}
 
 
@@ -342,46 +522,54 @@ class PinBody(BaseModel):
 
 
 @app.get("/api/pins/{level_id}/{book}/{page}")
-def get_pins(level_id: str, book: str, page: int) -> dict:
+def get_pins(level_id: str, book: str, page: int, request: Request) -> dict:
     _validate_target(level_id, book)
+    profile_id = get_profile_id(request)
     # Gate 10B: the first pins request for a level imports the auto-detected
     # default pins from ./src/default_pins.json into the regular ``pins`` table
     # (idempotent, and it never duplicates a media id already on the page).
-    db.ensure_default_pins(level_id)
-    return {"pins": db.list_pins(level_id, book, page)}
+    # Gate 14A: seeded separately for every profile.
+    db.ensure_default_pins(level_id, profile_id=profile_id)
+    return {"pins": db.list_pins(level_id, book, page, profile_id=profile_id)}
 
 
 @app.post("/api/pins/reset/{level_id}/{book}/{page}")
-def reset_pins(level_id: str, book: str, page: int) -> dict:
+def reset_pins(level_id: str, book: str, page: int, request: Request) -> dict:
     """Restore the auto-detected default pins of one page (Gate 10B)."""
     _validate_target(level_id, book)
-    inserted = db.reset_default_pins(level_id, book, page)
+    profile_id = get_profile_id(request)
+    inserted = db.reset_default_pins(level_id, book, page, profile_id=profile_id)
     return {
         "reset": True,
         "count": inserted,
         "level_id": level_id,
         "book": book,
         "page": int(page),
-        "pins": db.list_pins(level_id, book, page),
+        "pins": db.list_pins(level_id, book, page, profile_id=profile_id),
     }
 
 
 @app.post("/api/pins")
-def post_pin(body: PinBody) -> dict:
+def post_pin(body: PinBody, request: Request) -> dict:
     _validate_target(body.level_id, body.book)
     if body.media_type not in MEDIA_KINDS:
-        raise HTTPException(status_code=400, detail="media_type must be 'audio' or 'video'")
+        raise HTTPException(
+            status_code=400,
+            detail="media_type must be 'audio', 'video' or 'jump'",
+        )
+    profile_id = get_profile_id(request)
     x = min(1.0, max(0.0, float(body.x)))
     y = min(1.0, max(0.0, float(body.y)))
     return db.create_pin(
         body.level_id, body.book, body.page, x, y,
-        body.media_type, body.media_id, body.label,
+        body.media_type, body.media_id, body.label, profile_id=profile_id,
     )
 
 
 @app.delete("/api/pins/{pin_id}")
-def delete_pin(pin_id: int) -> dict:
-    if not db.delete_pin(pin_id):
+def delete_pin(pin_id: int, request: Request) -> dict:
+    profile_id = get_profile_id(request)
+    if not db.delete_pin(pin_id, profile_id=profile_id):
         raise HTTPException(status_code=404, detail="pin not found")
     return {"deleted": True, "id": pin_id}
 
@@ -392,9 +580,10 @@ class PinMoveBody(BaseModel):
 
 
 @app.put("/api/pins/{pin_id}")
-def move_pin(pin_id: int, body: PinMoveBody) -> dict:
+def move_pin(pin_id: int, body: PinMoveBody, request: Request) -> dict:
     """Drag a pin to a new page-relative position (Gate 6B #5)."""
-    updated = db.update_pin(pin_id, body.x, body.y)
+    profile_id = get_profile_id(request)
+    updated = db.update_pin(pin_id, body.x, body.y, profile_id=profile_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="pin not found")
     return updated
@@ -432,14 +621,16 @@ def _valid_font_size(value):
 
 
 @app.get("/api/textboxes/{level_id}/{book}/{page}")
-def get_text_boxes(level_id: str, book: str, page: int) -> dict:
+def get_text_boxes(level_id: str, book: str, page: int, request: Request) -> dict:
     _validate_target(level_id, book)
-    return {"textboxes": db.list_text_boxes(level_id, book, page)}
+    profile_id = get_profile_id(request)
+    return {"textboxes": db.list_text_boxes(level_id, book, page, profile_id=profile_id)}
 
 
 @app.post("/api/textboxes")
-def post_text_box(body: TextBoxCreate) -> dict:
+def post_text_box(body: TextBoxCreate, request: Request) -> dict:
     _validate_target(body.level_id, body.book)
+    profile_id = get_profile_id(request)
     return db.create_text_box(
         body.level_id, body.book, body.page,
         min(1.0, max(0.0, float(body.x))),
@@ -447,12 +638,14 @@ def post_text_box(body: TextBoxCreate) -> dict:
         body.text or "",
         body.color,
         _valid_font_size(body.font_size),
+        profile_id=profile_id,
     )
 
 
 @app.put("/api/textboxes/{box_id}")
-def put_text_box(box_id: int, body: TextBoxUpdate) -> dict:
-    box = db.get_text_box(box_id)
+def put_text_box(box_id: int, body: TextBoxUpdate, request: Request) -> dict:
+    profile_id = get_profile_id(request)
+    box = db.get_text_box(box_id, profile_id=profile_id)
     if box is None:
         raise HTTPException(status_code=404, detail="text box not found")
     _validate_target(box["level_id"], box["book"])
@@ -463,6 +656,7 @@ def put_text_box(box_id: int, body: TextBoxUpdate) -> dict:
         body.text or "",
         body.color,
         _valid_font_size(body.font_size),
+        profile_id=profile_id,
     )
     if updated is None:  # pragma: no cover - race
         raise HTTPException(status_code=404, detail="text box not found")
@@ -470,18 +664,147 @@ def put_text_box(box_id: int, body: TextBoxUpdate) -> dict:
 
 
 @app.delete("/api/textboxes/{box_id}")
-def delete_text_box(box_id: int) -> dict:
-    if not db.delete_text_box(box_id):
+def delete_text_box(box_id: int, request: Request) -> dict:
+    profile_id = get_profile_id(request)
+    if not db.delete_text_box(box_id, profile_id=profile_id):
         raise HTTPException(status_code=404, detail="text box not found")
     return {"deleted": True, "id": box_id}
 
 
 @app.delete("/api/textboxes/{level_id}/{book}/{page}")
-def delete_text_boxes_page(level_id: str, book: str, page: int) -> dict:
+def delete_text_boxes_page(level_id: str, book: str, page: int,
+                           request: Request) -> dict:
     """Clear every text box on a page (Gate 6B #4: Clear Page)."""
     _validate_target(level_id, book)
-    count = db.delete_text_boxes_page(level_id, book, page)
+    profile_id = get_profile_id(request)
+    count = db.delete_text_boxes_page(level_id, book, page, profile_id=profile_id)
     return {"deleted": count, "level_id": level_id, "book": book, "page": int(page)}
+
+
+# ---------------------------------------------------------------------------
+# Profiles + global bookmarks (Gate 14A, v1.3.0)
+# ---------------------------------------------------------------------------
+_LEVEL_NAME_CACHE: dict[str, str] = {}
+
+
+def _level_display_name(level_id: str) -> str:
+    if level_id in _LEVEL_NAME_CACHE:
+        return _LEVEL_NAME_CACHE[level_id]
+    name = level_id
+    try:
+        if level_id == os.path.basename(level_id):
+            path = _abs(MANIFESTS_DIR) / ("%s.json" % level_id)
+            if path.is_file():
+                m = json.loads(path.read_text(encoding="utf-8"))
+                name = m.get("display_name") or level_id
+    except (OSError, ValueError):
+        name = level_id
+    _LEVEL_NAME_CACHE[level_id] = name
+    return name
+
+
+def _decorate_bookmark(bookmark: dict) -> dict:
+    item = dict(bookmark)
+    item["level_display_name"] = _level_display_name(item.get("level_id", ""))
+    return item
+
+
+class ProfileBody(BaseModel):
+    name: str = ""
+
+
+@app.get("/api/profiles")
+def list_profiles(request: Request) -> dict:
+    return {
+        "profiles": db.list_profiles(),
+        "lan_mode": is_lan_mode(),
+        "active_profile": get_profile_id(request),
+    }
+
+
+@app.post("/api/profiles")
+def create_profile(body: ProfileBody) -> dict:
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="profile name must not be empty")
+    if len(name) > db.MAX_PROFILE_NAME_LEN:
+        raise HTTPException(
+            status_code=400,
+            detail="profile name must be at most %d characters" % db.MAX_PROFILE_NAME_LEN,
+        )
+    try:
+        return db.create_profile(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/profiles/{profile_id}")
+def delete_profile_route(profile_id: str) -> dict:
+    try:
+        removed = db.delete_profile(profile_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="profile not found")
+    return {"deleted": True, "id": profile_id}
+
+
+class BookmarkBody(BaseModel):
+    level_id: str
+    book: str = "sb"
+    page: int
+    unit_id: str | None = None
+    title: str = ""
+    note: str = ""
+
+
+class BookmarkUpdate(BaseModel):
+    title: str | None = None
+    note: str | None = None
+
+
+@app.get("/api/bookmarks")
+def get_bookmarks(request: Request, q: str | None = Query(default=None),
+                  level_id: str | None = Query(default=None)) -> dict:
+    profile_id = get_profile_id(request)
+    items = db.list_bookmarks(profile_id, q=q, level_id=level_id)
+    return {"bookmarks": [_decorate_bookmark(b) for b in items]}
+
+
+@app.post("/api/bookmarks")
+def post_bookmark(body: BookmarkBody, request: Request) -> dict:
+    _validate_target(body.level_id, body.book)
+    profile_id = get_profile_id(request)
+    page = max(1, int(body.page))
+    title = (body.title or "").strip()[:200] or ("p. %d" % page)
+    note = (body.note or "")[:4000]
+    unit_id = (body.unit_id or "").strip() or None
+    created = db.create_bookmark(
+        profile_id, body.level_id, body.book, page, unit_id, title, note
+    )
+    return _decorate_bookmark(created)
+
+
+@app.put("/api/bookmarks/{bookmark_id}")
+def put_bookmark(bookmark_id: int, body: BookmarkUpdate, request: Request) -> dict:
+    profile_id = get_profile_id(request)
+    if db.get_bookmark(bookmark_id, profile_id=profile_id) is None:
+        raise HTTPException(status_code=404, detail="bookmark not found")
+    title = None if body.title is None else (body.title.strip()[:200] or "Untitled")
+    note = None if body.note is None else body.note[:4000]
+    updated = db.update_bookmark(bookmark_id, profile_id=profile_id,
+                                 title=title, note=note)
+    if updated is None:  # pragma: no cover - race
+        raise HTTPException(status_code=404, detail="bookmark not found")
+    return _decorate_bookmark(updated)
+
+
+@app.delete("/api/bookmarks/{bookmark_id}")
+def delete_bookmark_route(bookmark_id: int, request: Request) -> dict:
+    profile_id = get_profile_id(request)
+    if not db.delete_bookmark(bookmark_id, profile_id=profile_id):
+        raise HTTPException(status_code=404, detail="bookmark not found")
+    return {"deleted": True, "id": bookmark_id}
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +828,7 @@ def _progress_payload() -> dict:
 
 
 @app.get("/api/setup/status")
-def setup_status() -> dict:
+def setup_status(request: Request) -> dict:
     root = _source_root()
     # Gate 7: one atomic snapshot of the shared state so a background indexer
     # can never be observed half-updated (``_index_lock`` is re-entrant).
@@ -513,6 +836,7 @@ def setup_status() -> dict:
         indexing = bool(_index_state["indexing"])
         last_error = _index_state["last_error"]
         progress = _progress_payload()
+    lan_mode = is_lan_mode()
     return {
         "source_root": str(root) if root is not None else None,
         "source_valid": bool(root is not None and root.is_dir()),
@@ -520,7 +844,25 @@ def setup_status() -> dict:
         "indexing": indexing,
         "progress": progress,
         "last_error": last_error,
+        # Gate 14A: LAN-mode awareness for the UI.
+        "lan_mode": lan_mode,
+        "is_local_client": is_local_client(request),
+        "lan_urls": lan_urls() if lan_mode else [],
+        # Gate 14B: LAN Classroom teacher lock.
+        "teacher_lock": get_teacher_lock(),
     }
+
+
+class TeacherLockBody(BaseModel):
+    enabled: bool = False
+
+
+@app.post("/api/setup/teacher_lock")
+def setup_teacher_lock(body: TeacherLockBody, request: Request) -> dict:
+    """Toggle the LAN Classroom answer-key lock (host computer only)."""
+    _require_local(request)
+    value = set_teacher_lock(bool(body.enabled))
+    return {"ok": True, "teacher_lock": value}
 
 
 _BROWSE_SCRIPT = (
@@ -599,8 +941,11 @@ def _run_picker(argv) -> tuple[bool, str | None, bool]:
 
 
 @app.post("/api/setup/browse")
-def setup_browse() -> dict:
+def setup_browse(request: Request) -> dict:
     """Open the OS folder picker in a short-lived subprocess (best effort).
+
+    Gate 14A: students connected over the LAN must NEVER be able to open a
+    dialog on the teacher's computer, so non-local clients get a 403.
 
     Declared as a plain synchronous ``def`` on purpose: FastAPI then runs it in
     the threadpool, so the blocking ``subprocess.run`` can NEVER stall the async
@@ -610,6 +955,7 @@ def setup_browse() -> dict:
     has no ``tkinter``, so on Windows fall back to the PowerShell
     ``FolderBrowserDialog``.
     """
+    _require_local(request)
     ok, chosen, timed_out = _run_picker([sys.executable, "-c", _BROWSE_SCRIPT])
     if timed_out:
         return {"path": None, "supported": True, "error": "timeout"}
@@ -672,7 +1018,10 @@ def _run_index(root: Path) -> None:
 
 
 @app.post("/api/setup/index", status_code=202)
-def setup_index(body: SetupIndexBody) -> dict:
+def setup_index(body: SetupIndexBody, request: Request) -> dict:
+    # Gate 14A: only the host computer may point the library at another folder
+    # or start a re-index (a student could otherwise break the teacher's path).
+    _require_local(request)
     root = Path(body.source_root).expanduser()
     if not root.is_dir():
         raise HTTPException(status_code=400, detail="folder does not exist: %s" % root)

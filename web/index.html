@@ -22,34 +22,61 @@
     <select id="unit-select" title="Unit"></select>
     <button id="calibrate-btn" class="icon-btn hidden" title="Set the current page as the start of the selected unit">⌖</button>
 
-    <div class="pager">
+    <div class="pill-group pager" id="page-capsule" role="group" aria-label="Page">
       <button id="prev-page" title="Previous page (ArrowLeft)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <input id="page-input" type="number" min="1" value="1" aria-label="Page">
-      <span id="page-total" class="muted">/ 1</span>
+      <span class="readout pager-readout">
+        <input id="page-input" type="number" min="1" value="1" aria-label="Page">
+        <span id="page-total" class="muted">/ 1</span>
+        <span id="page-cover" class="page-cover hidden">Cover</span>
+      </span>
       <button id="next-page" title="Next page (ArrowRight)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="bookmark-btn" class="icon-btn" title="Bookmark this page (★)" aria-label="Bookmark this page">
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.6l2.9 5.9 6.5.95-4.7 4.58 1.1 6.47L12 17.45l-5.8 3.05 1.1-6.47-4.7-4.58 6.5-.95z" fill="currentColor"/></svg>
+      </button>
     </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
 
     <div class="seg" id="view-toggle" role="group" aria-label="View">
       <button data-view="1" class="active" title="One page">1P</button>
       <button data-view="2" title="Two pages">2P</button>
     </div>
 
-    <div class="zoom">
+    <div class="pill-group zoom" id="zoom-capsule" role="group" aria-label="Zoom">
       <button id="zoom-out" title="Zoom out (Ctrl + wheel)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-      <span id="zoom-value" class="muted" title="100% = Fit">100%</span>
+      <span id="zoom-value" class="muted readout" title="100% = Fit">100%</span>
       <button id="zoom-in" title="Zoom in (Ctrl + wheel)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <button id="zoom-fit" class="active" title="Fit whole page">Fit</button>
       <button id="zoom-width" title="Fit to width">W</button>
     </div>
 
-    <button id="draw-toggle" class="active icon-btn" title="Show / hide the drawing toolbar (✏)">
-      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
-      </svg>
-    </button>
-    <button id="split-toggle" title="Split view — second book side by side">Split</button>
-    <button id="setup-btn" class="icon-btn" title="Library setup — choose the English File folder (⚙)">⚙</button>
-    <button id="fs-btn" class="icon-btn" title="Fullscreen">⛶</button>
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <div class="seg" id="mode-capsule" role="group" aria-label="Mode">
+      <button id="draw-toggle" class="mode-btn active" title="Show / hide the drawing toolbar (✏)">
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
+        </svg>
+        <span class="btn-text">Draw</span>
+      </button>
+      <button id="split-toggle" class="mode-btn" title="Split view — second book side by side">
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <rect x="3" y="4.5" width="18" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M12 4.5v15" stroke="currentColor" stroke-width="1.8"/>
+        </svg>
+        <span class="btn-text">Split</span>
+      </button>
+    </div>
+
+    <div class="tb-right">
+      <button id="profile-btn" class="icon-btn profile-btn" title="Profile">
+        <span class="profile-dot" aria-hidden="true"></span>
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span id="profile-label" class="profile-name">Default</span>
+      </button>
+      <button id="setup-btn" class="icon-btn" title="Library setup — choose the English File folder (⚙)">⚙</button>
+      <button id="fs-btn" class="icon-btn" title="Fullscreen">⛶</button>
+    </div>
   </header>
 
   <div id="draw-toolbar" class="draw-toolbar">
@@ -71,10 +98,12 @@
       <button data-size="M" class="active" title="Medium">M</button>
       <button data-size="L" title="Large">L</button>
     </div>
-    <button id="undo-btn" title="Undo (Ctrl+Z)">Undo</button>
-    <button id="clear-btn" title="Clear annotations on this page">Clear Page</button>
+    <div class="seg" id="tool-actions" role="group" aria-label="Edit">
+      <button id="undo-btn" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="clear-btn" title="Clear annotations on this page">Clear Page</button>
+    </div>
     <span class="spacer"></span>
-    <button id="draw-hide" class="icon-btn" title="Hide the drawing toolbar">▲</button>
+    <button id="draw-hide" class="icon-btn" title="Hide the drawing toolbar"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 10l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </div>
 
   <main id="layout">
@@ -118,40 +147,50 @@
           <button data-tab="audio" class="active">Audio</button>
           <button data-tab="video">Video</button>
           <button data-tab="keys">Keys &amp; TG</button>
+          <button data-tab="saved">★ Saved<span id="saved-count" class="tab-count hidden">0</span></button>
         </div>
-        <button id="sidebar-collapse" class="icon-btn" title="Hide the side panel">▶</button>
+        <button id="sidebar-collapse" class="icon-btn" title="Hide the side panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
       <div class="dock-body">
         <div id="tab-audio" class="tab-panel active"></div>
         <div id="tab-video" class="tab-panel"></div>
         <div id="tab-keys" class="tab-panel"></div>
+        <div id="tab-saved" class="tab-panel">
+          <div class="bms-filter">
+            <input id="bms-q" type="search" placeholder="Filter bookmarks...">
+            <select id="bms-level" title="Filter by level"></select>
+          </div>
+          <div id="bms-list" class="bms-list"></div>
+        </div>
       </div>
+      <!-- Gate 14-Fix: the audio player is part of the side panel, pinned to its
+           bottom.  Three stacked rows (title+close / native player / speeds) so
+           nothing ever spills over the sidebar's right edge. -->
+      <footer id="audio-bar" class="hidden">
+        <div id="ab-head">
+          <div id="ab-title" class="muted">No track selected</div>
+          <button id="audio-close" class="icon-btn" title="Collapse the audio player"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <audio id="ab-audio" controls preload="none"></audio>
+        <div id="ab-speeds" class="ab-controls">
+          <span class="muted">Speed</span>
+          <button data-rate="0.75">0.75×</button>
+          <button data-rate="0.9">0.9×</button>
+          <button data-rate="1.0" class="active">1.0×</button>
+          <button data-rate="1.25">1.25×</button>
+          <button id="ab-back">−5s</button>
+          <button id="ab-fwd">+5s</button>
+        </div>
+      </footer>
     </aside>
   </main>
 
-  <footer id="audio-bar" class="hidden">
-    <div id="ab-title" class="muted">No track selected</div>
-    <audio id="ab-audio" controls preload="none"></audio>
-    <div class="ab-controls">
-      <span class="muted">Speed</span>
-      <button data-rate="0.75">0.75×</button>
-      <button data-rate="0.9">0.9×</button>
-      <button data-rate="1.0" class="active">1.0×</button>
-      <button data-rate="1.25">1.25×</button>
-      <button id="ab-back">−5s</button>
-      <button id="ab-fwd">+5s</button>
-    </div>
-    <span class="spacer"></span>
-    <button id="audio-close" class="icon-btn" title="Collapse the audio player">▼</button>
-  </footer>
-
   <div id="pin-hint" class="hidden"></div>
 
-  <button id="sidebar-edge" class="edge-tab edge-right hidden" title="Show Media &amp; Keys">◀</button>
-  <button id="audio-edge" class="edge-tab edge-bottom hidden" title="Show the audio player">
-    <span class="edge-ico">▲ 🎵</span><span id="audio-edge-label" class="edge-label"></span>
-  </button>
-  <button id="draw-edge" class="edge-tab edge-draw hidden" title="Show Drawing Tools">▼</button>
+  <button id="back-btn" class="back-btn hidden" title="Return to the page you jumped from">↩ Back</button>
+
+  <button id="sidebar-edge" class="edge-tab edge-right hidden" title="Show Media &amp; Keys"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button id="draw-edge" class="edge-tab edge-draw hidden" title="Show Drawing Tools"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 
   <div id="setup-modal" class="modal hidden">
     <div class="modal-box setup-box">
@@ -170,6 +209,10 @@
         <button id="setup-browse">Browse…</button>
       </div>
       <div id="setup-error" class="setup-error hidden"></div>
+      <label id="setup-teacher-lock-row" class="setup-toggle hidden">
+        <input id="setup-teacher-lock" type="checkbox">
+        <span>LAN Classroom: Hide Answer Keys &amp; Teacher's Guide from remote clients</span>
+      </label>
       <div class="setup-actions">
         <button id="setup-scan" class="primary">Scan &amp; Index Library</button>
         <button id="setup-cancel">Cancel</button>
@@ -177,6 +220,45 @@
       <div id="setup-progress" class="setup-progress hidden">
         <div class="setup-bar"><div id="setup-bar-fill"></div></div>
         <div id="setup-status" class="muted"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="bookmark-modal" class="modal hidden">
+    <div class="modal-box bm-box">
+      <div class="modal-head">
+        <span id="bm-head">Bookmark this page</span>
+        <button id="bm-close" title="Close">✕</button>
+      </div>
+      <label class="field-label" for="bm-title">Title</label>
+      <input id="bm-title" type="text" maxlength="200" spellcheck="false"
+             placeholder="7A · Past modals">
+      <label class="field-label" for="bm-note">Comment</label>
+      <textarea id="bm-note" rows="4" placeholder="Add a note for this page..."></textarea>
+      <div class="modal-actions">
+        <button id="bm-save" class="primary">Save</button>
+        <button id="bm-remove" class="danger hidden">Remove</button>
+        <span class="spacer"></span>
+        <button id="bm-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="profiles-modal" class="modal hidden">
+    <div class="modal-box profiles-box">
+      <div class="modal-head">
+        <span>Profiles</span>
+        <button id="profiles-close" title="Close">✕</button>
+      </div>
+      <div id="profiles-lan" class="profiles-lan hidden">
+        LAN mode: every student picks their own profile. Progress is stored
+        separately on this computer.
+      </div>
+      <div id="profiles-list" class="profiles-list"></div>
+      <div class="profile-create">
+        <input id="profile-name" type="text" maxlength="40" spellcheck="false"
+               placeholder="Name...">
+        <button id="profile-create-btn" class="primary">Create</button>
       </div>
     </div>
   </div>

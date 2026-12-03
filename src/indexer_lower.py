@@ -59,10 +59,22 @@ try:  # works with `python -m src.indexer_lower`
     from .config import MANIFESTS_DIR
     from .textutil import clean_readable_text
     from . import pdf_renderer
+    from .tg_answer_keys import extract_unit_answers
+    from .grammar_bank_keys import (
+        append_grammar_bank,
+        extract_grammar_bank_keys,
+        find_grammar_key_pdf,
+    )
 except ImportError:  # pragma: no cover - fallback for direct execution
     from config import MANIFESTS_DIR
     from textutil import clean_readable_text
     import pdf_renderer  # type: ignore
+    from tg_answer_keys import extract_unit_answers  # type: ignore
+    from grammar_bank_keys import (  # type: ignore
+        append_grammar_bank,
+        extract_grammar_bank_keys,
+        find_grammar_key_pdf,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -736,6 +748,38 @@ def build_level(meta, source_root=None):
                 "wb_answer_key": wb_map.get(uid),
             }
         )
+
+    # Gate 14F: 01..04 ship no Student-Book answer-key PDF, so rebuild the keys
+    # from the inline ANSWERS blocks of the Teacher's Guide (the hints layer
+    # used to carry this text; it was removed in Gate 14C).
+    tg_order = sorted(
+        ((uid, info) for uid, info in tg_info.items() if info.get("page")),
+        key=lambda kv: kv[1]["page"],
+    )
+    tg_ends = {}
+    for pos, (uid, info) in enumerate(tg_order):
+        tg_ends[uid] = tg_order[pos + 1][1]["page"] if pos + 1 < len(tg_order) else None
+    for unit in units:
+        if unit.get("sb_answer_key"):
+            continue
+        info = tg_info.get(unit["unit_id"])
+        if not info or not info.get("page"):
+            continue
+        text = extract_unit_answers(tg_pdf, info["page"], tg_ends.get(unit["unit_id"]))
+        if text:
+            unit["sb_answer_key"] = text
+
+    # Gate 14G: fold the Grammar Bank answers (``*answer_keys_grammar*.pdf``)
+    # into each unit key under an explicit "GRAMMAR BANK <UNIT>" section.
+    grammar_pdf = find_grammar_key_pdf(level_dir)
+    if grammar_pdf:
+        grammar_map = extract_grammar_bank_keys(grammar_pdf)
+        for unit in units:
+            uid = unit["unit_id"]
+            if uid in grammar_map:
+                unit["sb_answer_key"] = append_grammar_bank(
+                    unit.get("sb_answer_key"), uid, grammar_map[uid]
+                )
     # chronological order: SB PDF page, else the printed TG page hint (03).
     units.sort(key=_chrono_key)
 

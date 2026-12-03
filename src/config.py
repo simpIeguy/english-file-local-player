@@ -15,8 +15,10 @@ Nothing here ever writes inside the library; the only file it owns is the small
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import socket
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -61,24 +63,46 @@ def get_source_root() -> Path | None:
     return None
 
 
+def get_app_settings() -> dict:
+    """The whole ``data/app_settings.json`` document (empty when unreadable)."""
+    try:
+        data = json.loads(APP_SETTINGS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def set_app_settings(settings: dict) -> dict:
+    """Persist a settings document, preserving unknown keys."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    APP_SETTINGS_PATH.write_text(
+        json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return settings
+
+
+def get_teacher_lock() -> bool:
+    """Gate 14B: LAN Classroom teacher lock (hide keys from remote clients)."""
+    return bool(get_app_settings().get("teacher_lock", False))
+
+
+def set_teacher_lock(enabled: bool) -> bool:
+    """Persist the teacher-lock flag and return its new value."""
+    settings = get_app_settings()
+    settings["teacher_lock"] = bool(enabled)
+    set_app_settings(settings)
+    return bool(enabled)
+
+
 def set_source_root(path) -> Path:
     """Persist ``path`` as the library root in ``data/app_settings.json``."""
     global SOURCE_ROOT
     target = Path(str(path)).expanduser()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-    settings = {}
-    try:
-        existing = json.loads(APP_SETTINGS_PATH.read_text(encoding="utf-8"))
-        if isinstance(existing, dict):
-            settings = existing
-    except (OSError, ValueError):
-        settings = {}
-
+    settings = get_app_settings()
     settings["source_root"] = str(target)
-    APP_SETTINGS_PATH.write_text(
-        json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    set_app_settings(settings)
     SOURCE_ROOT = target
     return target
 
@@ -87,3 +111,75 @@ def set_source_root(path) -> Path:
 # ``SOURCE_ROOT`` directly.  New code should call :func:`get_source_root`, which
 # re-reads the environment and settings on every call.
 SOURCE_ROOT = get_source_root()
+
+
+# ---------------------------------------------------------------------------
+# Gate 14A (v1.3.0): optional LAN mode
+# ---------------------------------------------------------------------------
+# ``EF_HOST`` is the address uvicorn binds to.  The default is loopback-only;
+# setting ``EF_HOST=0.0.0.0`` (or any non-loopback address) turns on LAN mode,
+# where every student in the classroom opens the teacher's PC by IP.
+EF_HOST = os.environ.get("EF_HOST", "127.0.0.1")
+DEFAULT_PORT = int(os.environ.get("EF_PORT", "8765"))
+
+_LOOPBACK_NAMES = {"localhost", "localhost.localdomain"}
+
+
+def is_lan_mode(host: str | None = None) -> bool:
+    """True when ``host`` is not a loopback address (i.e. LAN mode is on).
+
+    ``0.0.0.0`` / ``::`` (bind all interfaces) and any explicit LAN address
+    count as LAN mode.  Anything that cannot be parsed, and the loopback names,
+    count as local-only.
+    """
+    value = (host if host is not None else EF_HOST) or ""
+    value = str(value).strip()
+    if not value:
+        return False
+    if value.lower() in _LOOPBACK_NAMES:
+        return False
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return bool(ip.is_unspecified or not ip.is_loopback)
+
+
+def local_ipv4_addresses() -> list[str]:
+    """Best-effort list of this computer's LAN IPv4 addresses (no network I/O)."""
+    found: set[str] = set()
+    try:
+        hostname = socket.gethostname()
+    except OSError:
+        hostname = ""
+    if hostname:
+        try:
+            for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+                found.add(str(info[4][0]))
+        except OSError:
+            pass
+        try:
+            _, _, addresses = socket.gethostbyname_ex(hostname)
+            found.update(str(a) for a in addresses)
+        except OSError:
+            pass
+
+    out: list[str] = []
+    for raw in sorted(found):
+        try:
+            ip = ipaddress.ip_address(raw)
+        except ValueError:
+            continue
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+            continue
+        if raw not in out:
+            out.append(raw)
+    return out
+
+
+def lan_urls(host: str | None = None, port: int | None = None) -> list[str]:
+    """``http://192.168.x.x:8765`` URLs to dictate to the class, or ``[]``."""
+    if not is_lan_mode(host):
+        return []
+    actual_port = int(port if port is not None else DEFAULT_PORT)
+    return ["http://%s:%d" % (ip, actual_port) for ip in local_ipv4_addresses()]

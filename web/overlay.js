@@ -1,5 +1,7 @@
 "use strict";
 
+import { apiFetch } from "./api.js";
+
 /* Per-page overlays.
  *
  * Inside every `.page-wrap` the stacking order is fixed by CSS (bug 5):
@@ -113,11 +115,31 @@ export class PageAnnotations {
     ];
   }
 
-  _d(points) {
+  /* Gate 14-UX: pen/highlighter strokes are smoothed with a moving average
+   * over a 3-point window, so the hand tremor of a mouse or stylus never turns
+   * into a jagged line.  Endpoints stay pinned. */
+  _smooth(points) {
+    if (!Array.isArray(points) || points.length < 3) return points;
+    const out = [points[0]];
+    for (let i = 1; i < points.length - 1; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const c = points[i + 1];
+      out.push([(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3]);
+    }
+    out.push(points[points.length - 1]);
+    return out;
+  }
+
+  _d(points, tool) {
+    let pts = points;
+    if (tool === "pen" || tool === "highlighter") {
+      pts = this._smooth(pts);
+    }
     let d = "";
-    for (let i = 0; i < points.length; i++) {
+    for (let i = 0; i < pts.length; i++) {
       d += (i === 0 ? "M" : "L") +
-        (points[i][0] * VB).toFixed(2) + " " + (points[i][1] * VB).toFixed(2) + " ";
+        (pts[i][0] * VB).toFixed(2) + " " + (pts[i][1] * VB).toFixed(2) + " ";
     }
     return d.trim();
   }
@@ -129,7 +151,7 @@ export class PageAnnotations {
     if (points.length === 1) {
       points = [points[0], [Math.min(1, points[0][0] + 0.0009), points[0][1]]];
     }
-    path.setAttribute("d", this._d(points));
+    path.setAttribute("d", this._d(points, stroke.tool));
     path.setAttribute("fill", "none");
     path.setAttribute("stroke", stroke.color || "#3b82f6");
     path.setAttribute("stroke-width", String(stroke.width || 6));
@@ -178,7 +200,7 @@ export class PageAnnotations {
     const dy = y - last[1];
     if (dx * dx + dy * dy < 0.0000015) return;
     pts.push([x, y]);
-    if (this._live) this._live.setAttribute("d", this._d(pts));
+    if (this._live) this._live.setAttribute("d", this._d(pts, this._draw.tool));
   }
 
   _onUp() {
@@ -248,7 +270,7 @@ export class PageAnnotations {
     if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
     this.onDirty();
     try {
-      await fetch(this._base(), {
+      await apiFetch(this._base(), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ strokes: this.strokes }),
@@ -259,8 +281,8 @@ export class PageAnnotations {
   async load() {
     try {
       const [ann, pin] = await Promise.all([
-        fetch(this._base(), { signal: this._ac.signal }).then((r) => r.json()),
-        fetch(`/api/pins/${encodeURIComponent(this.levelId)}/${this.book}/${this.page}`, { signal: this._ac.signal }).then((r) => r.json()),
+        apiFetch(this._base(), { signal: this._ac.signal }).then((r) => r.json()),
+        apiFetch(`/api/pins/${encodeURIComponent(this.levelId)}/${this.book}/${this.page}`, { signal: this._ac.signal }).then((r) => r.json()),
       ]);
       if (this._destroyed) return;
       this.strokes = Array.isArray(ann.strokes) ? ann.strokes : [];
@@ -300,14 +322,20 @@ export class PageAnnotations {
     for (const pin of this.pins) {
       const badge = document.createElement("button");
       badge.type = "button";
-      badge.className = "pin-badge " + (pin.media_type === "video" ? "pin-video" : "pin-audio");
+      const pinKind = pin.media_type === "video" ? "pin-video"
+        : pin.media_type === "jump" ? "pin-jump" : "pin-audio";
+      badge.className = "pin-badge " + pinKind;
       badge.style.left = (pin.x * 100) + "%";
       badge.style.top = (pin.y * 100) + "%";
       badge.dataset.pinId = pin.id;
+      badge.dataset.mediaType = pin.media_type || "";
+      badge.dataset.type = pin.media_type || "";
 
       const label = document.createElement("span");
       label.className = "pin-label";
-      label.textContent = (pin.media_type === "audio" ? "▶ " : "🎬 ") + (pin.label || "");
+      const prefix = pin.media_type === "audio" ? "▶ "
+        : pin.media_type === "video" ? "🎬 " : "";
+      label.textContent = prefix + (pin.label || "");
       badge.appendChild(label);
 
       const del = document.createElement("span");
@@ -359,7 +387,7 @@ export class PageAnnotations {
       badge.addEventListener("click", (e) => {
         e.stopPropagation();
         if (badge.__dragged) { badge.__dragged = false; return; }
-        this.onPinActivate(pin);
+        this.onPinActivate(pin, e);
       });
       badge.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); this.onPinDelete(pin); });
       this.pinsLayer.appendChild(badge);
@@ -368,7 +396,7 @@ export class PageAnnotations {
 
   async _persistPin(pin) {
     try {
-      await fetch(`/api/pins/${pin.id}`, {
+      await apiFetch(`/api/pins/${pin.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ x: pin.x, y: pin.y }),
@@ -382,7 +410,7 @@ export class PageAnnotations {
     try { this._ac.abort(); } catch (e) { /* ignore */ }
     if (this._saveTimer) {
       clearTimeout(this._saveTimer);
-      fetch(this._base(), {
+      apiFetch(this._base(), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ strokes: this.strokes }),
@@ -432,7 +460,7 @@ export class TextBoxLayer {
 
   async load() {
     try {
-      const r = await fetch(this._base(), { signal: this._ac.signal }).then((x) => x.json());
+      const r = await apiFetch(this._base(), { signal: this._ac.signal }).then((x) => x.json());
       if (this._destroyed) return;
       this.boxes = Array.isArray(r.textboxes) ? r.textboxes : [];
     } catch (e) {
@@ -500,9 +528,10 @@ export class TextBoxLayer {
     return item;
   }
 
-  // Robust drag: pointerdown + setPointerCapture + pointermove (3px threshold so
-  // a plain click still opens the editor / dblclick keeps working), position
-  // persisted on pointerup.  Dragging is active in Cursor (V) mode.
+  // Robust drag: pointerdown + setPointerCapture + pointermove (3px threshold).
+  // Gate 14-UX: the whole `.tb-item` is a drag handle in **every** mode — in
+  // Text mode a real drag moves the box while a plain click opens the editor
+  // (the textarea inside keeps its own pointer events).
   _wireDrag(item, el) {
     let drag = null;
 
@@ -510,9 +539,6 @@ export class TextBoxLayer {
       if (e.button != null && e.button !== 0) return;
       if (item.ta) return;                                  // already editing
       e.stopPropagation();
-      const mode = this.getMode();
-      if (mode === "text") { this.startEdit(item); return; } // edit, never duplicate
-      if (mode !== "cursor") return;
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, bx: item.x, by: item.y, moved: false };
       if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
     });
@@ -535,7 +561,11 @@ export class TextBoxLayer {
       if (!drag || (e && e.pointerId != null && e.pointerId !== drag.id)) return;
       const moved = drag.moved;
       drag = null;
-      if (moved) this._persistPosition(item);
+      if (moved) {
+        this._persistPosition(item);
+      } else if (this.getMode() === "text") {
+        this.startEdit(item);                            // click = edit in Text mode
+      }
     };
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
@@ -618,7 +648,7 @@ export class TextBoxLayer {
     }
     try {
       if (item.id == null) {
-        const created = await fetch("/api/textboxes", {
+        const created = await apiFetch("/api/textboxes", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           keepalive: true,
@@ -630,7 +660,7 @@ export class TextBoxLayer {
         item.id = created.id;
         item.el.dataset.id = created.id;
       } else {
-        await fetch(`/api/textboxes/${item.id}`, {
+        await apiFetch(`/api/textboxes/${item.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           keepalive: true,
@@ -644,7 +674,7 @@ export class TextBoxLayer {
   async _persistPosition(item) {
     if (item.id == null) return;
     try {
-      await fetch(`/api/textboxes/${item.id}`, {
+      await apiFetch(`/api/textboxes/${item.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ x: item.x, y: item.y, text: item.text || "", color: item.color, font_size: item.font_size }),
@@ -658,7 +688,7 @@ export class TextBoxLayer {
     item.el.remove();
     this.boxes = this.boxes.filter((b) => b !== item);
     if (item.id != null) {
-      try { await fetch(`/api/textboxes/${item.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
+      try { await apiFetch(`/api/textboxes/${item.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
       this.onDirty();
     } else if (!keepSilent) {
       this.onDirty();
@@ -675,7 +705,7 @@ export class TextBoxLayer {
     }
     this.boxes = [];
     if (had) {
-      try { await fetch(this._base(), { method: "DELETE" }); } catch (e) { /* ignore */ }
+      try { await apiFetch(this._base(), { method: "DELETE" }); } catch (e) { /* ignore */ }
       this.onDirty();
     }
     return had;

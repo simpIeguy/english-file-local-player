@@ -99,6 +99,7 @@ UNUSED_SITE_GLOBS = (
 )
 
 LAUNCHER_NAME = "Start_EF_Player.bat"
+LAN_LAUNCHER_NAME = "Start_LAN_Server.bat"
 
 _PTH = (
     "python314.zip\n"
@@ -139,6 +140,24 @@ echo.
 echo Server stopped.
 endlocal
 """
+
+# Gate 14A/14E/14F: LAN classroom launcher.  STRICTLY ASCII English (a
+# raster-font cmd.exe would show Cyrillic as ??????).  It binds 0.0.0.0 and
+# prints every local IPv4 address so the teacher can dictate
+# http://192.168.x.x:8765.
+# Gate 14F fixes:
+#   * a missing firewall rule is created through a real UAC prompt
+#     (``profile=any`` for every network profile), not a silent no-op;
+#   * the player opens in the teacher's own browser 2 s after launch;
+#   * real LAN addresses (192.168.* / 10.*) print STRICTLY above the
+#     172.16..31.* private range and any virtual/VPN adapter.
+# Gate 14G: the batch lives in ``scripts/lan_launcher.bat`` so the firewall
+# section (drop stale BLOCK rules, then allow both TCP 8765 and the bundled
+# ``runtime\python.exe`` by program) stays readable and free of Python
+# escaping.  The template is ASCII and is shipped only inside the bundle.
+LAN_LAUNCHER_PATH = PROJECT_ROOT / "scripts" / "lan_launcher.bat"
+LAN_LAUNCHER = LAN_LAUNCHER_PATH.read_text(encoding="ascii").replace("\r\n", "\n")
+
 
 
 def log(text: str = "") -> None:
@@ -284,6 +303,15 @@ def write_launcher() -> None:
     log(f"  wrote         : {bat.relative_to(PROJECT_ROOT)}")
 
 
+def write_lan_launcher() -> None:
+    """Gate 14A: the LAN classroom launcher, strictly ASCII."""
+    bat = BUNDLE / LAN_LAUNCHER_NAME
+    payload = LAN_LAUNCHER.replace("\n", "\r\n").encode("ascii")
+    bat.write_bytes(payload)
+    log(f"  wrote         : {bat.relative_to(PROJECT_ROOT)}  (ASCII, "
+        f"{len(payload)} bytes)")
+
+
 def make_zip() -> Path:
     if ZIP_PATH.exists():
         ZIP_PATH.unlink()
@@ -385,6 +413,7 @@ def main() -> int:
     copied = copy_project()
     verify_default_pins(BUNDLE)
     write_launcher()
+    write_lan_launcher()
     log("")
 
     log("5) Package the Windows ZIP")
