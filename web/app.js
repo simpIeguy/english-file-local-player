@@ -69,8 +69,6 @@ const el = {
   dirLevelsBadge: $("dir-levels-badge"),
   dirClose: $("dir-close"),
   dirList: $("dir-list"),
-  setupCheckUpdate: $("setup-check-update"),
-  setupUpdateStatus: $("setup-update-status"),
   setupError: $("setup-error"),
   setupScan: $("setup-scan"),
   setupCancel: $("setup-cancel"),
@@ -151,8 +149,6 @@ const el = {
   profilesAdminPin: $("profiles-admin-pin"),
   profilesAdminUnlock: $("profiles-admin-unlock"),
   profilesAdminErr: $("profiles-admin-err"),
-  profilesCheckUpdate: $("profiles-check-update"),
-  profilesUpdateStatus: $("profiles-update-status"),
   nasUnlockModal: $("nas-unlock-modal"),
   nasClose: $("nas-close"),
   nasPinInput: $("nas-pin-input"),
@@ -2443,41 +2439,6 @@ async function submitProfilesAdminUnlock() {
   }
 }
 
-async function checkForUpdates(btnEl, statusEl) {
-  if (!statusEl) return;
-  if (btnEl) btnEl.disabled = true;
-  statusEl.className = "update-status";
-  statusEl.textContent = "Checking…";
-  try {
-    const res = await apiFetch("/api/setup/check_update");
-    const data = res.ok ? await res.json() : null;
-    if (!data) {
-      statusEl.textContent = "Offline / cannot reach GitHub";
-      return;
-    }
-    statusEl.textContent = "";
-    if (data.status === "update_available") {
-      statusEl.className = "update-status is-new";
-      statusEl.appendChild(document.createTextNode(data.message + " "));
-      const a = document.createElement("a");
-      a.href = data.html_url || "https://github.com/simpIeguy/english-file-local-player/releases";
-      a.target = "_blank";
-      a.rel = "noopener";
-      a.textContent = "Download";
-      statusEl.appendChild(a);
-    } else if (data.status === "up_to_date") {
-      statusEl.className = "update-status is-ok";
-      statusEl.textContent = data.message || "Up to date";
-    } else {
-      statusEl.textContent = data.message || "Offline / cannot reach GitHub";
-    }
-  } catch (e) {
-    statusEl.textContent = "Offline / cannot reach GitHub";
-  } finally {
-    if (btnEl) btnEl.disabled = false;
-  }
-}
-
 function renderSetupProgress(st) {
   const p = (st && st.progress) || {};
   const total = p.total || 0;
@@ -2933,8 +2894,8 @@ function syncAppMeta(st) {
       node.textContent = "v" + st.version;
     }
   }
-  if (st.github_repo) {
-    const href = "https://github.com/" + st.github_repo;
+  if (st.github_url) {
+    const href = String(st.github_url).replace(/\/+$/, "") + "/releases";
     for (const node of document.querySelectorAll(".app-gh")) {
       node.href = href;
     }
@@ -2952,11 +2913,11 @@ function syncTeacherLockVisibility(st) {
 function applySetupVisibility() {
   const st = state.setupInfo;
   const isAdmin = !!(st && (st.is_admin === true || st.is_local_client !== false));
-  const isRemote = !!(st && st.is_local_client === false);
+  const guiSupported = st ? (st.browse_gui_supported !== false && st.is_local_client !== false) : true;
   const isLan = !!(st && st.lan_mode === true);
   if (el.setupBtn) el.setupBtn.classList.toggle("hidden", !isAdmin);
-  if (el.setupBrowse) el.setupBrowse.classList.toggle("hidden", isRemote);
-  if (el.setupBrowseServer) el.setupBrowseServer.classList.toggle("hidden", !isRemote);
+  if (el.setupBrowse) el.setupBrowse.classList.toggle("hidden", !guiSupported);
+  if (el.setupBrowseServer) el.setupBrowseServer.classList.toggle("hidden", guiSupported);
   if (el.profilesAdminRow) {
     el.profilesAdminRow.classList.toggle("hidden", !(isLan && !isAdmin));
   }
@@ -3150,7 +3111,6 @@ function wireEvents() {
     loadServerDirs(dirPickerParent);
   });
   on(el.dirClose, "click", closeDirPicker);
-  on(el.setupCheckUpdate, "click", () => checkForUpdates(el.setupCheckUpdate, el.setupUpdateStatus));
   on(el.setupScan, "click", setupScan);
   on(el.setupTeacherLock, "change", toggleTeacherLock);
   on(el.setupPath, "keydown", (e) => { if (e.key === "Enter") setupScan(); });
@@ -3189,7 +3149,6 @@ function wireEvents() {
   on(el.profilesAdminPin, "keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); submitProfilesAdminUnlock(); }
   });
-  on(el.profilesCheckUpdate, "click", () => checkForUpdates(el.profilesCheckUpdate, el.profilesUpdateStatus));
 
   on(el.nasClose, "click", closeNasUnlock);
   on(el.nasUnlockModal, "click", (e) => {

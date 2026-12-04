@@ -13,14 +13,11 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import json
 import os
-import re
 import secrets
 import socket
 import subprocess
 import sys
 import threading
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -32,7 +29,7 @@ try:  # works with `python -m uvicorn src.server:app`
     from .config import (
         APP_VERSION,
         DATA_DIR,
-        GITHUB_REPO,
+        GITHUB_URL,
         MANIFESTS_DIR,
         EF_HOST,
         ensure_admin_pin,
@@ -51,7 +48,7 @@ except ImportError:  # pragma: no cover - fallback for direct execution
     from config import (  # type: ignore
         APP_VERSION,
         DATA_DIR,
-        GITHUB_REPO,
+        GITHUB_URL,
         MANIFESTS_DIR,
         EF_HOST,
         ensure_admin_pin,
@@ -904,9 +901,10 @@ def setup_status(request: Request) -> dict:
         progress = _progress_payload()
         library_epoch = int(_index_state.get("epoch", 1))
     lan_mode = is_lan_mode()
+    local_client = is_local_client(request)
     return {
         "version": APP_VERSION,
-        "github_repo": GITHUB_REPO,
+        "github_url": GITHUB_URL,
         "source_root": str(root) if root is not None else None,
         "source_valid": bool(root is not None and root.is_dir()),
         "manifest_count": _manifest_count(),
@@ -916,8 +914,9 @@ def setup_status(request: Request) -> dict:
         "library_epoch": library_epoch,
         # Gate 14A: LAN-mode awareness for the UI.
         "lan_mode": lan_mode,
-        "is_local_client": is_local_client(request),
+        "is_local_client": local_client,
         "is_admin": is_admin_client(request),
+        "browse_gui_supported": local_client,
         "remote_setup_allowed": is_remote_setup_allowed(),
         "lan_urls": lan_urls() if lan_mode else [],
         # Gate 14B: LAN Classroom teacher lock.
@@ -1165,70 +1164,6 @@ def setup_list_dirs(body: ListDirsBody, request: Request) -> dict:
         "is_root": False,
         "has_levels": _dir_has_levels(resolved),
         "dirs": dirs,
-    }
-
-
-_VERSION_NUM_RE = re.compile(r"\d+")
-
-
-def _parse_version(value: str) -> tuple[int, ...]:
-    core = str(value or "").strip().lstrip("vV").split("-", 1)[0]
-    parts = [int(x) for x in _VERSION_NUM_RE.findall(core)]
-    return tuple(parts) if parts else (0,)
-
-
-def _fetch_latest_release(repo: str = GITHUB_REPO, timeout: float = 5.0) -> dict:
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"EnglishFileLocalPlayer/{APP_VERSION}",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-@app.get("/api/setup/check_update")
-def setup_check_update() -> dict:
-    """On-demand update check against GitHub Releases (never called on startup)."""
-    fallback_url = f"https://github.com/{GITHUB_REPO}/releases"
-    try:
-        data = _fetch_latest_release(GITHUB_REPO, timeout=5.0)
-    except Exception:
-        return {
-            "status": "offline",
-            "current_version": APP_VERSION,
-            "latest_version": None,
-            "html_url": fallback_url,
-            "message": "Offline / cannot reach GitHub",
-        }
-    if not isinstance(data, dict) or not data.get("tag_name"):
-        return {
-            "status": "offline",
-            "current_version": APP_VERSION,
-            "latest_version": None,
-            "html_url": fallback_url,
-            "message": "Offline / cannot reach GitHub",
-        }
-    tag = str(data["tag_name"]).strip()
-    latest_clean = tag.lstrip("vV")
-    html_url = str(data.get("html_url") or fallback_url)
-    if _parse_version(latest_clean) > _parse_version(APP_VERSION):
-        return {
-            "status": "update_available",
-            "current_version": APP_VERSION,
-            "latest_version": latest_clean,
-            "html_url": html_url,
-            "message": f"Update available: v{latest_clean}",
-        }
-    return {
-        "status": "up_to_date",
-        "current_version": APP_VERSION,
-        "latest_version": latest_clean,
-        "html_url": html_url,
-        "message": f"Up to date (v{APP_VERSION})",
     }
 
 
