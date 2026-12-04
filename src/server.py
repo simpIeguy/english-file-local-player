@@ -1076,7 +1076,13 @@ class ListDirsBody(BaseModel):
 
 def _dir_has_levels(path: Path) -> bool:
     try:
-        return bool(_level_metas(path))
+        if _level_metas(path):
+            return True
+        try:
+            from . import indexer
+        except ImportError:  # pragma: no cover - direct execution
+            import indexer  # type: ignore
+        return bool(indexer.match_level_meta(path.name) and indexer._has_level_content(path))
     except OSError:
         return False
 
@@ -1179,6 +1185,22 @@ def _level_metas(root: Path):
     return indexer.discover_levels(root)
 
 
+def _resolve_library_root(selected: Path) -> dict | None:
+    try:
+        from . import indexer
+    except ImportError:  # pragma: no cover - direct execution
+        import indexer  # type: ignore
+    return indexer.resolve_library_root(selected)
+
+
+def _describe_unrecognized(selected: Path) -> str:
+    try:
+        from . import indexer
+    except ImportError:  # pragma: no cover - direct execution
+        import indexer  # type: ignore
+    return indexer.describe_unrecognized_folder(selected)
+
+
 def _progress_cb(step, total, name, status):
     with _index_lock:
         _index_state["current"] = step
@@ -1187,13 +1209,14 @@ def _progress_cb(step, total, name, status):
         _index_state["message"] = "Indexing %s (%d/%d)..." % (name, step, total)
 
 
-def _run_index(root: Path) -> None:
+def _run_index(root: Path, only_level_id: str | None = None) -> None:
     try:
         from . import indexer
     except ImportError:  # pragma: no cover - direct execution
         import indexer  # type: ignore
     try:
-        result = indexer.index_all_levels(root, progress_cb=_progress_cb)
+        result = indexer.index_all_levels(root, progress_cb=_progress_cb,
+                                          only_level_id=only_level_id)
         with _index_lock:
             _index_state["message"] = "Indexed %d level(s)." % len(result["indexed"])
     except Exception as exc:  # noqa: BLE001 - surface the reason to the UI
@@ -1217,27 +1240,37 @@ def setup_index(body: SetupIndexBody, request: Request) -> dict:
     # Gate 14A/16: only the host computer or an unlocked admin may point the
     # library at another folder or start a re-index.
     _require_admin(request)
-    root = Path(body.source_root).expanduser()
-    if not root.is_dir():
-        raise HTTPException(status_code=400, detail="folder does not exist: %s" % root)
-    if not _level_metas(root):
+    selected = Path(body.source_root).expanduser()
+    if not selected.is_dir():
+        raise HTTPException(status_code=400, detail="folder does not exist: %s" % selected)
+    resolved = _resolve_library_root(selected)
+    if resolved is None:
         raise HTTPException(
             status_code=400,
-            detail="no English File level folders (01..08) found inside %s" % root,
+            detail=_describe_unrecognized(selected),
         )
+    actual_root = resolved["source_root"]
+    only_level_id = resolved["only_level_id"]
 
     with _index_lock:
         if _index_state["indexing"]:
             return {"started": False, "indexing": True,
                     "message": "Indexing is already running."}
-        set_source_root(root)
+        set_source_root(actual_root)
         # Gate 7: drop the old library's open documents + raster cache before
         # the re-index starts (and again when it finishes, in _run_index).
         pdf_renderer.clear_cache()
         _index_state.update(indexing=True, current=0, total=0, level="",
                             message="Starting...", last_error=None)
-        threading.Thread(target=_run_index, args=(root,), daemon=True).start()
-    return {"started": True, "indexing": True, "source_root": str(root)}
+        threading.Thread(
+            target=_run_index, args=(actual_root, only_level_id), daemon=True
+        ).start()
+    return {
+        "started": True,
+        "indexing": True,
+        "source_root": str(actual_root),
+        "only_level_id": only_level_id,
+    }
 
 
 # ---------------------------------------------------------------------------

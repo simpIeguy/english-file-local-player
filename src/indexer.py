@@ -778,23 +778,202 @@ def _all_level_metas():
     return pairs
 
 
+# Ordered from most specific to least specific so "Intermediate Plus",
+# "Upper Intermediate", and "Pre-Intermediate" always win over "Intermediate",
+# and "Advanced Plus" always wins over "Advanced".
+_LEVEL_MATCH_ORDER = (
+    ("08_advanced_plus", "advanced plus"),
+    ("05_intermediate_plus", "intermediate plus"),
+    ("06_upper_intermediate", "upper intermediate"),
+    ("03_pre_intermediate", "pre intermediate"),
+    ("07_advanced", "advanced"),
+    ("04_intermediate", "intermediate"),
+    ("02_elementary", "elementary"),
+    ("01_beginner", "beginner"),
+)
+_SKIP_WRAPPER_NAMES = {"__pycache__", "node_modules", "data", "dist", "build_cache"}
+
+
+def _norm_level_name(name: str) -> str:
+    s = re.sub(r"[-_.]+", " ", str(name or "").strip().lower())
+    s = re.sub(r"^\s*\d+\s*", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def match_level_meta(folder_name: str):
+    """Return ``(meta, builder, score)`` if ``folder_name`` names a level 01..08."""
+    by_id = {meta["level_id"]: (meta, builder) for meta, builder in _all_level_metas()}
+    raw = str(folder_name or "").strip()
+    norm = _norm_level_name(raw)
+    if not norm:
+        return None
+    compact = norm.replace(" ", "")
+
+    # 1. Exact canonical folder name ("05. Intermediate Plus") or normalized ("Upper Intermediate")
+    for lid, kw in _LEVEL_MATCH_ORDER:
+        meta, builder = by_id[lid]
+        if raw == meta["folder_name"]:
+            return meta, builder, 3
+        if norm == kw or compact == kw.replace(" ", ""):
+            return meta, builder, 2
+
+    # 2. Word-boundary match in strict specificity order ("EF5 Upper Intermediate")
+    for lid, kw in _LEVEL_MATCH_ORDER:
+        if re.search(r"(?:^|\s)" + re.escape(kw) + r"(?:\s|$)", norm):
+            meta, builder = by_id[lid]
+            return meta, builder, 1
+    return None
+
+
+def _has_level_content(folder: Path) -> bool:
+    """True when ``folder`` holds Student's Book.pdf or other English File materials."""
+    try:
+        if not folder.is_dir():
+            return False
+        for rel in ("Student's Book.pdf", "Workbook.pdf", "Teacher's Guide.pdf"):
+            if (folder / rel).is_file():
+                return True
+        for sub in ("Audio", "Video"):
+            if (folder / sub).is_dir():
+                return True
+        for entry in folder.iterdir():
+            if entry.is_file() and entry.suffix.lower() == ".pdf":
+                return True
+    except OSError:
+        return False
+    return False
+
+
 def _known_level_ids():
     return [meta["level_id"] for meta, _ in _all_level_metas()]
 
 
-def discover_levels(source_root):
-    """Level metas that exist under ``source_root``.
+def discover_levels(source_root, only_level_id=None):
+    """Level metas that exist under ``source_root`` (depth=1, fuzzy folder names).
 
-    A level counts only when its folder exists *and* holds at least a
-    ``Student's Book.pdf`` — the minimum for a usable manifest.
+    Matches canonical names (``05. Intermediate Plus``) as well as unprefixed or
+    variant names (``Intermediate Plus``, ``5. Intermediate Plus``,
+    ``Upper Intermediate``) in strict specificity order.
     """
     root = Path(source_root)
-    found = []
-    for meta, builder in _all_level_metas():
-        level_dir = root / meta["folder_name"]
-        if level_dir.is_dir() and (level_dir / "Student's Book.pdf").is_file():
-            found.append((meta, builder))
-    return found
+    if not root.is_dir():
+        return []
+    best: dict[str, tuple[int, dict, object]] = {}
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return []
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        try:
+            if not entry.is_dir():
+                continue
+        except OSError:
+            continue
+        matched = match_level_meta(entry.name)
+        if matched is None:
+            continue
+        meta, builder, score = matched
+        lid = meta["level_id"]
+        if only_level_id is not None and lid != only_level_id:
+            continue
+        if not _has_level_content(entry):
+            continue
+        prev = best.get(lid)
+        if prev is None or score > prev[0]:
+            best[lid] = (score, dict(meta, folder_name=entry.name), builder)
+    return [(meta, builder) for _, meta, builder in sorted(best.values(), key=lambda t: t[1]["level_id"])]
+
+
+def resolve_library_root(selected_path) -> dict | None:
+    """Smartly resolve a user-chosen library folder (read-only).
+
+    Handles three common layouts:
+      A) ``selected_path`` directly holds 1..8 level folders (canonical or unprefixed).
+      B) ``selected_path`` *is* a single level folder itself (e.g. ``.../Intermediate Plus``
+         with ``Student's Book.pdf``) -> ``source_root = selected_path.parent`` and
+         ``only_level_id = meta["level_id"]`` so unrelated sibling files on Desktop are ignored.
+      C) ``selected_path`` is a 1-2 level wrapper folder (e.g. torrent folder
+         ``English File 5\\Latham-Koenig...\\05. Intermediate Plus``) -> finds the
+         inner folder containing the level directories.
+    """
+    selected = Path(selected_path).expanduser()
+    try:
+        if not selected.is_dir():
+            return None
+    except OSError:
+        return None
+
+    # Step A: direct children (depth=1)
+    direct = discover_levels(selected)
+    if direct:
+        return {"source_root": selected, "levels": direct, "only_level_id": None}
+
+    # Step B: selected_path itself is one level folder
+    self_match = match_level_meta(selected.name)
+    if self_match is not None and _has_level_content(selected) and selected.parent != selected:
+        meta, builder, _ = self_match
+        return {
+            "source_root": selected.parent,
+            "levels": [(dict(meta, folder_name=selected.name), builder)],
+            "only_level_id": meta["level_id"],
+        }
+
+    # Step C: wrapper folders 1 or 2 levels deep
+    def _iter_subdirs(parent: Path):
+        out = []
+        try:
+            for p in sorted(parent.iterdir(), key=lambda x: x.name.lower()):
+                if p.name.startswith(".") or p.name.lower() in _SKIP_WRAPPER_NAMES:
+                    continue
+                try:
+                    if p.is_dir():
+                        out.append(p)
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        return out
+
+    depth1 = _iter_subdirs(selected)[:100]
+    for depth_dirs in (depth1, [g for d in depth1 for g in _iter_subdirs(d)][:200]):
+        candidates = []
+        for cand in depth_dirs:
+            found = discover_levels(cand)
+            if found:
+                candidates.append((len(found), str(cand).lower(), cand, found))
+        if candidates:
+            candidates.sort(key=lambda item: (-item[0], item[1]))
+            _, _, best_dir, best_levels = candidates[0]
+            return {"source_root": best_dir, "levels": best_levels, "only_level_id": None}
+
+    return None
+
+
+def describe_unrecognized_folder(selected_path) -> str:
+    """Human-friendly 400 detail naming what subfolders were actually seen."""
+    selected = Path(selected_path).expanduser()
+    subdirs: list[str] = []
+    try:
+        for p in sorted(selected.iterdir(), key=lambda x: x.name.lower()):
+            if p.name.startswith("."):
+                continue
+            try:
+                if p.is_dir():
+                    subdirs.append(p.name)
+                    if len(subdirs) >= 5:
+                        break
+            except OSError:
+                continue
+    except OSError:
+        pass
+    seen = ", ".join(subdirs) if subdirs else "(no subfolders found)"
+    return (
+        f"No English File level folders (01. Beginner .. 08. Advanced Plus with "
+        f"Student's Book.pdf) found in {selected} (checked 2 levels deep). "
+        f"Subfolders seen: {seen}."
+    )
 
 
 def _write_manifest(manifest):
@@ -806,10 +985,12 @@ def _write_manifest(manifest):
     return out_path
 
 
-def index_all_levels(source_root, progress_cb=None):
+def index_all_levels(source_root, progress_cb=None, only_level_id=None):
     """Index every level present under ``source_root`` and write its manifest.
 
     * Levels that are not present are skipped without an error.
+    * When ``only_level_id`` is set (single-level selection), only that level is
+      indexed so unrelated sibling folders are untouched.
     * Manifests of *known* levels that are no longer present are deleted, so an
       outdated library never leaves a phantom level behind.
     * ``progress_cb(step, total, level_folder, status)`` is called before and
@@ -823,7 +1004,7 @@ def index_all_levels(source_root, progress_cb=None):
         raise ValueError("library folder does not exist: %s" % (source_root,))
 
     os.makedirs(str(MANIFESTS_DIR), exist_ok=True)
-    discovered = discover_levels(root)
+    discovered = discover_levels(root, only_level_id=only_level_id)
     total = len(discovered)
 
     indexed = []
