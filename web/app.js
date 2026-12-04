@@ -2693,6 +2693,7 @@ function wireEvents() {
   setupMedia();
 
   on(el.levelSelect, "change", async () => {
+    el.levelSelect.blur();
     clearNavHistory();
     await savePageNow();
     state.page = 1;
@@ -2707,6 +2708,7 @@ function wireEvents() {
   });
 
   on(el.unitSelect, "change", () => {
+    el.unitSelect.blur();
     clearNavHistory();
     gotoUnitPage(activeUnit());
     renderSidebar();
@@ -2730,6 +2732,12 @@ function wireEvents() {
   on(el.zoomFit, "click", () => setZoomMode("fit"));
   on(el.zoomWidth, "click", () => setZoomMode("width"));
 
+  on(el.viewer, "pointerdown", () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest("textarea, input")) {
+      if (typeof active.blur === "function") active.blur();
+    }
+  });
   on(el.viewer, "wheel", (e) => {
     if (!e.ctrlKey) return;
     e.preventDefault();
