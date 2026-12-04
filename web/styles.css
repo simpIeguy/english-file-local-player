@@ -961,7 +961,7 @@ body.sidebar-collapsed .edge-draw { right: 54px; }
   /* Parked at top-left under the topbar + draw toolbar so it never overlaps
      drawing tools, the sidebar audio player, or page controls. */
   position: fixed;
-  top: 80px;
+  top: 88px;
   left: 12px;
   bottom: auto;
   z-index: 1000;
@@ -970,6 +970,10 @@ body.sidebar-collapsed .edge-draw { right: 54px; }
   color: var(--fg); border-radius: 999px; font-weight: 600;
   box-shadow: 0 8px 24px rgba(0,0,0,.5);
   cursor: pointer;
+}
+body.draw-hidden #back-btn,
+body.draw-hidden .back-btn {
+  top: 52px;
 }
 #back-btn:hover,
 .back-btn:hover { background: var(--accent-2); }

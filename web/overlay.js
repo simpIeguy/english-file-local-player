@@ -52,6 +52,7 @@ export class PageAnnotations {
     this._live = null;
     this._erasing = false;
     this._saveTimer = null;
+    this._dirtySave = false;
     this._destroyed = false;
     // Gate 7: abort in-flight loads when this page's overlay is torn down.
     this._ac = new AbortController();
@@ -97,7 +98,13 @@ export class PageAnnotations {
     this.host.classList.toggle("drawing", active);
   }
 
-  setTool(tool) { this.tool = tool; this._applyDrawing(); }
+  setTool(tool) {
+    if (this.tool !== tool && (this._draw || this._erasing)) {
+      this._onUp();
+    }
+    this.tool = tool;
+    this._applyDrawing();
+  }
   setColor(color) { this.color = color; }
   setSize(size) { this.size = size; }
   setDrawing(enabled) { this.drawingEnabled = !!enabled; this._applyDrawing(); }
@@ -262,12 +269,14 @@ export class PageAnnotations {
 
   _scheduleSave() {
     this.onDirty();
+    this._dirtySave = true;
     if (this._saveTimer) clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => this.save(), 400);
   }
 
   async save() {
     if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
+    this._dirtySave = false;
     this.onDirty();
     try {
       await apiFetch(this._base(), {
@@ -276,6 +285,18 @@ export class PageAnnotations {
         body: JSON.stringify({ strokes: this.strokes }),
       });
     } catch (e) { /* offline: ignore */ }
+  }
+
+  flushSave() {
+    if (!this._saveTimer && !this._dirtySave) return;
+    if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
+    this._dirtySave = false;
+    apiFetch(this._base(), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strokes: this.strokes }),
+      keepalive: true,
+    }).catch(() => {});
   }
 
   async load() {
@@ -342,6 +363,7 @@ export class PageAnnotations {
       del.className = "pin-x";
       del.textContent = "×";
       del.title = "Delete pin";
+      del.addEventListener("pointerdown", (e) => e.stopPropagation());
       del.addEventListener("click", (e) => { e.stopPropagation(); this.onPinDelete(pin); });
       badge.appendChild(del);
 
@@ -408,15 +430,7 @@ export class PageAnnotations {
   destroy() {
     this._destroyed = true;
     try { this._ac.abort(); } catch (e) { /* ignore */ }
-    if (this._saveTimer) {
-      clearTimeout(this._saveTimer);
-      apiFetch(this._base(), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ strokes: this.strokes }),
-        keepalive: true,
-      }).catch(() => {});
-    }
+    this.flushSave();
     this.svg.removeEventListener("pointerdown", this._onDown);
     this.svg.removeEventListener("pointermove", this._onMove);
     this.svg.removeEventListener("pointerup", this._onUp);
@@ -450,6 +464,7 @@ export class TextBoxLayer {
 
     this.boxes = [];
     this.editing = null;
+    this._justDraggedUntil = 0;
     this._destroyed = false;
     // Gate 7: abort the initial textbox load if this layer is torn down while
     // the request is still in flight.
@@ -562,6 +577,7 @@ export class TextBoxLayer {
       const moved = drag.moved;
       drag = null;
       if (moved) {
+        this._justDraggedUntil = Date.now() + 120;
         this._persistPosition(item);
       } else if (this.getMode() === "text") {
         this.startEdit(item);                            // click = edit in Text mode
@@ -648,7 +664,7 @@ export class TextBoxLayer {
     }
     try {
       if (item.id == null) {
-        const created = await apiFetch("/api/textboxes", {
+        const res = await apiFetch("/api/textboxes", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           keepalive: true,
@@ -656,7 +672,15 @@ export class TextBoxLayer {
             level_id: this.levelId, book: this.book, page: this.page,
             x: item.x, y: item.y, text: item.text, color: item.color, font_size: item.font_size,
           }),
-        }).then((r) => r.json());
+        });
+        if (!res.ok) return;
+        const created = await res.json();
+        if (item._deleted) {
+          if (created && created.id != null) {
+            apiFetch(`/api/textboxes/${created.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+          }
+          return;
+        }
         item.id = created.id;
         item.el.dataset.id = created.id;
       } else {
@@ -684,6 +708,7 @@ export class TextBoxLayer {
   }
 
   async _delete(item, keepSilent) {
+    item._deleted = true;
     if (item.ta) { const ta = item.ta; item.ta = null; ta.remove(); }
     item.el.remove();
     this.boxes = this.boxes.filter((b) => b !== item);
@@ -709,6 +734,10 @@ export class TextBoxLayer {
       this.onDirty();
     }
     return had;
+  }
+
+  wasRecentlyDragged() {
+    return Date.now() < this._justDraggedUntil;
   }
 
   finishEditing() {

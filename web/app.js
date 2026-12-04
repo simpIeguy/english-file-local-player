@@ -165,6 +165,8 @@ const state = {
   bookmarks: [],
   bmEditing: null,
   setupInfo: null,
+  audioRate: 1.0,
+  videoRate: 1.0,
   // Gate 14-Fix: per-book calibration ({ page_offset, last_page }) mirrored from
   // the manifest.  The Workbook must never inherit the Student's Book offset.
   bookState: { sb: {}, wb: {}, tg: {} },
@@ -202,8 +204,12 @@ let pendingPin = null;      // { media_type, media_id, label }
 let hasTrack = false;
 let audioBarOpen = false;
 let savePageTimer = null;
+let pendingPageSave = false;
 let prevViewBeforeSplit = 1;
 let levelLoadSeq = 0;
+let libraryEpoch = 1;
+let currentVideo = null;
+let videoSubsOn = false;
 
 /* Gate 7: ResizeObserver callbacks must never resize the observed elements in
  * the same frame ("ResizeObserver loop completed with undelivered
@@ -362,7 +368,7 @@ async function loadLevels() {
     el.levelSelect.appendChild(opt);
   }
   if (!levels.length) {
-    status("No levels found. Run the indexer (python -m src.indexer) first.");
+    status("Choose your English File folder in Library Setup (⚙) to get started.");
     return null;
   }
   const wanted = state.levelId || levels[0].level_id;
@@ -384,7 +390,8 @@ async function loadLevel(levelId) {
   audioById = new Map((manifest.audio || []).map((a) => [a.id, a]));
   videoById = new Map((manifest.video || []).map((v) => [v.id, v]));
   if (!manifest.books || !manifest.books[state.book]) {
-    state.book = Object.keys(manifest.books || {})[0] || "sb";
+    const avail = Object.keys(manifest.books || {}).find((k) => manifest.books[k]);
+    state.book = avail || "sb";
   }
 
   fillUnits();
@@ -429,7 +436,7 @@ function unitInfo(unitId) {
  * Gate 14-Fix (v1.3.1): the offset belongs to ONE book.  It is read from
  * ``state.bookState[book].page_offset`` — the manifest's per-book calibration —
  * so switching to the Workbook can never drag the Student's Book shift along. */
-const FIRST_UNIT_PRINTED_PAGE = 8;
+const FIRST_UNIT_PRINTED_PAGE = { sb: 8, wb: 4 };
 
 // Mirror manifest.book_state (sb/wb/tg) into state.bookState.  Called after
 // every loadLevel()/calibrate() so the pager and the jump pins stay per-book.
@@ -455,17 +462,19 @@ function bookOffset(book) {
   if (stored != null && Number.isFinite(Number(stored))) {
     return Math.max(0, Math.round(Number(stored)));
   }
+  const firstPrinted = FIRST_UNIT_PRINTED_PAGE[b];
+  if (firstPrinted == null) return 0;
   // 2) uncalibrated: derive it from this book's own first unit page.
   const first = (manifest.units || [])[0] || null;
   const field = UNIT_FIELD[b];
   const start = first && field ? first[field] : null;
   if (start != null && Number.isFinite(Number(start))) {
-    return Math.max(0, Math.round(Number(start)) - FIRST_UNIT_PRINTED_PAGE);
+    return Math.max(0, Math.round(Number(start)) - firstPrinted);
   }
   // 3) Workbook without calibrated page starts: the mirrored contents table.
   if (b === "wb" && first) {
     const wbStart = wbStartFor(first.unit_id);
-    if (wbStart != null) return Math.max(0, wbStart - FIRST_UNIT_PRINTED_PAGE);
+    if (wbStart != null) return Math.max(0, wbStart - firstPrinted);
   }
   return 0;
 }
@@ -511,6 +520,17 @@ const WB_UNIT_FALLBACK = {
     "4A": 28, "4B": 31, "5A": 34, "5B": 37, "6A": 42, "6B": 45,
     "7A": 48, "7B": 51, "8A": 56, "8B": 59, "9A": 62, "9B": 65,
     "10A": 70, "10B": 73,
+  },
+  "07_advanced": {
+    "1A": 5, "1B": 8, "2A": 13, "2B": 16, "3A": 19, "3B": 22,
+    "4A": 27, "4B": 30, "5A": 33, "5B": 36, "6A": 41, "6B": 44,
+    "7A": 47, "7B": 50, "8A": 55, "8B": 58, "9A": 61, "9B": 64,
+    "10A": 69, "10B": 72,
+  },
+  "08_advanced_plus": {
+    "1A": 5, "1B": 8, "2A": 13, "2B": 16, "3A": 19, "3B": 22,
+    "4A": 27, "4B": 30, "5A": 33, "5B": 36, "6A": 41, "6B": 44,
+    "7A": 47, "7B": 50, "8A": 55, "8B": 58,
   },
 };
 
@@ -775,16 +795,20 @@ function updatePager() {
 
 function schedulePageSave() {
   if (!state.levelId) return;
+  pendingPageSave = true;
   if (savePageTimer) clearTimeout(savePageTimer);
-  savePageTimer = setTimeout(savePageNow, 350);
+  savePageTimer = setTimeout(() => savePageNow(false), 350);
 }
 
-async function savePageNow() {
+async function savePageNow(keepalive = false) {
   if (!state.levelId) return;
+  if (savePageTimer) { clearTimeout(savePageTimer); savePageTimer = null; }
+  pendingPageSave = false;
   try {
     await apiFetch(`/api/state/${encodeURIComponent(state.levelId)}/${state.book}/page`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
+      keepalive: !!keepalive,
       body: JSON.stringify({ last_page: state.page }),
     });
   } catch (e) { /* ignore */ }
@@ -843,6 +867,7 @@ function setBook(book) {
   renderPages();
   syncUnitForCurrentPage();
   renderSidebar();
+  schedulePageSave();
   status(jumpTo != null
     ? `${book.toUpperCase()} · unit ${unitId} starts on page ${state.page}.`
     : `${book.toUpperCase()} · page ${state.page}.`);
@@ -895,7 +920,7 @@ function renderPages() {
       if (!aspect && img.naturalHeight) { aspect = img.naturalWidth / img.naturalHeight; relayout(); }
     });
     on(img, "error", () => { status(`Failed to render ${state.book.toUpperCase()} page ${page}.`); });
-    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${baseScale}`;
+    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${baseScale}&v=${libraryEpoch}`;
     wrap.appendChild(img);
 
     const anno = new PageAnnotations(wrap, {
@@ -948,7 +973,7 @@ function applyImageScale(pct) {
     if (String(img.dataset.scale) === String(want)) continue;
     const page = wrap.dataset.page;
     img.dataset.scale = String(want);
-    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${want}`;
+    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${want}&v=${libraryEpoch}`;
   }
 }
 
@@ -1030,6 +1055,7 @@ function setTool(tool) {
 
 function onPageClick(event, wrap, anno, tlayer) {
   if (event.target.closest(".tb-item")) return;
+  if (textLayers.some((t) => t.wasRecentlyDragged())) return;
   const rect = wrap.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const x = clamp((event.clientX - rect.left) / rect.width, 0, 1);
@@ -1220,18 +1246,53 @@ function setupMedia() {
 }
 
 function playAudio(audio) {
-  el.abTitle.textContent = `${audio.label} · ${audio.unit_id || ""}`.trim();
+  el.abTitle.textContent = audio.unit_id ? `${audio.label} · ${audio.unit_id}` : (audio.label || audio.id);
   el.abAudio.src = mediaUrl(audio.rel_path);
+  el.abAudio.playbackRate = state.audioRate || 1.0;
   el.abAudio.play().catch(() => {});
   hasTrack = true;
   setAudioBar(true);
 }
 
+function updateSubtitlesButton() {
+  if (!el.vmSubs) return;
+  const hasSubs = !!(currentVideo && currentVideo.sub_rel_path);
+  el.vmSubs.classList.toggle("hidden", !hasSubs);
+  el.vmSubs.textContent = videoSubsOn ? "Subtitles: ON" : "Subtitles: OFF";
+  el.vmSubs.classList.toggle("active", !!videoSubsOn);
+}
+
+function toggleVideoSubtitles() {
+  if (!currentVideo || !currentVideo.sub_rel_path || !el.vmVideo) return;
+  const wasPlaying = !el.vmVideo.paused;
+  const pos = Number.isFinite(el.vmVideo.currentTime) ? el.vmVideo.currentTime : 0;
+  videoSubsOn = !videoSubsOn;
+  const rel = videoSubsOn ? currentVideo.sub_rel_path : currentVideo.rel_path;
+  updateSubtitlesButton();
+  el.vmVideo.src = mediaUrl(rel);
+  el.vmVideo.playbackRate = state.videoRate || 1.0;
+  const resume = () => {
+    try {
+      if (pos > 0 && Number.isFinite(el.vmVideo.duration)) {
+        el.vmVideo.currentTime = Math.min(pos, el.vmVideo.duration);
+      } else if (pos > 0) {
+        el.vmVideo.currentTime = pos;
+      }
+    } catch (e) { /* ignore */ }
+    el.vmVideo.playbackRate = state.videoRate || 1.0;
+    if (wasPlaying) el.vmVideo.play().catch(() => {});
+  };
+  el.vmVideo.addEventListener("loadedmetadata", resume, { once: true });
+}
+
 function openVideo(video) {
+  currentVideo = video;
+  videoSubsOn = false;
   el.vmTitle.textContent = video.label || video.id;
+  updateSubtitlesButton();
   el.vmVideo.src = mediaUrl(video.rel_path);
+  el.vmVideo.playbackRate = state.videoRate || 1.0;
   el.videoModal.classList.remove("hidden");
-  el.vmSubs.classList.toggle("hidden", !video.sub_rel_path);
   el.vmVideo.play().catch(() => {});
 }
 
@@ -1240,9 +1301,13 @@ function closeVideo() {
   // `pause()` (or the global pauseOtherMedia interceptor) must never be able to
   // keep the dialog on screen.
   el.videoModal.classList.add("hidden");
+  currentVideo = null;
+  videoSubsOn = false;
+  updateSubtitlesButton();
   if (el.vmVideo) {
     try { el.vmVideo.pause(); } catch (e) { /* ignore */ }
     try { el.vmVideo.currentTime = 0; } catch (e) { /* ignore */ }
+    try { el.vmVideo.removeAttribute("src"); el.vmVideo.load(); } catch (e) { /* ignore */ }
   }
 }
 
@@ -1778,7 +1843,7 @@ function renderKeysPanel() {
   // key and auto-open its "GRAMMAR BANK <UNIT>" section.
   if (isGrammarBankPage() && blocks.sb) {
     blocks.sb.classList.remove("hidden");
-    const sbBtn = actions.querySelector("button.reveal-btn");
+    const sbBtn = actions.querySelector('button.reveal-btn[data-key-book="sb"]');
     if (sbBtn) sbBtn.textContent = "Hide SB Answer Key";
     const details = blocks.sb.querySelector("details.ak-grammar");
     if (details) details.open = true;
@@ -1914,7 +1979,7 @@ function renderSplitPages() {
   on(img, "load", () => {
     if (img.naturalHeight) { splitAspect = img.naturalWidth / img.naturalHeight; relayoutSplit(); }
   });
-  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${book}/page/${state.splitPage}?scale=${scale}`;
+  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${book}/page/${state.splitPage}?scale=${scale}&v=${libraryEpoch}`;
   wrap.appendChild(img);
   el.splitPages.appendChild(wrap);
   refreshPageScaleObservers();
@@ -1934,7 +1999,7 @@ function applySplitImageScale() {
   const want = desiredSplitScale();
   if (String(img.dataset.scale) === String(want)) return;
   img.dataset.scale = String(want);
-  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.splitBook}/page/${state.splitPage}?scale=${want}`;
+  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.splitBook}/page/${state.splitPage}?scale=${want}&v=${libraryEpoch}`;
 }
 
 function relayoutSplit() {
@@ -1977,17 +2042,17 @@ function nudgeSplitZoom(delta) {
 
 function syncSplitBookButtons() {
   for (const btn of el.splitBook.querySelectorAll("button")) {
-    btn.classList.toggle("active", btn.dataset.book === state.splitBook);
+    const book = btn.dataset.book;
+    const avail = !manifest || !manifest.books || !!manifest.books[book];
+    btn.classList.toggle("active", book === state.splitBook);
+    btn.disabled = !avail;
   }
 }
 
 function splitGotoUnit(unitId) {
   const unit = unitInfo(unitId);
   if (!unit) return false;
-  let target = null;
-  if (state.splitBook === "tg") target = unit.tg_page_start;
-  else if (state.splitBook === "wb") target = unit.wb_page_start || unit.tg_page_start;
-  else target = unit.sb_page_start || unit.tg_page_start;
+  let target = unitStartInBook(unitId, state.splitBook);
   if (target == null) target = unit.tg_page_start;
   if (target == null) return false;
   state.splitPage = target;
@@ -2032,11 +2097,18 @@ async function openSetup(prefillRoot) {
   const st = await fetchSetupStatus();
   if (st) {
     state.setupInfo = st;
+    if (st.library_epoch) libraryEpoch = st.library_epoch;
     if (el.setupTeacherLock) el.setupTeacherLock.checked = !!st.teacher_lock;
   }
   syncTeacherLockVisibility(st || state.setupInfo);
   el.setupModal.classList.remove("hidden");
-  if (!el.setupPath.value) el.setupPath.focus();
+  if (st && st.indexing) {
+    el.setupScan.disabled = true;
+    renderSetupProgress(st);
+    startSetupPolling();
+  } else if (!el.setupPath.value) {
+    el.setupPath.focus();
+  }
 }
 
 /* Gate 14B: the toggle applies immediately on the server. */
@@ -2066,7 +2138,10 @@ async function toggleTeacherLock() {
 
 function closeSetup() {
   el.setupModal.classList.add("hidden");
-  if (setupPollTimer) { clearInterval(setupPollTimer); setupPollTimer = null; }
+  if (setupPollTimer && !(state.setupInfo && state.setupInfo.indexing)) {
+    clearInterval(setupPollTimer);
+    setupPollTimer = null;
+  }
 }
 
 async function setupBrowse() {
@@ -2093,7 +2168,7 @@ async function setupBrowse() {
   } finally {
     // Gate 12: the button ALWAYS returns to a usable state.
     el.setupBrowse.disabled = false;
-    el.setupBrowse.textContent = "Browse...";
+    el.setupBrowse.textContent = "Browse…";
   }
 }
 
@@ -2146,6 +2221,8 @@ function startSetupPolling() {
 async function pollSetup() {
   const st = await fetchSetupStatus();
   if (!st) return;
+  state.setupInfo = st;
+  if (st.library_epoch) libraryEpoch = st.library_epoch;
   renderSetupProgress(st);
   if (st.last_error) showSetupError("Indexing failed: " + st.last_error);
   if (!st.indexing) {
@@ -2166,6 +2243,7 @@ async function reloadLevels() {
   const levels = await loadLevels();
   if (!levels || !levels.length) return;
   await loadLevel(state.levelId || levels[0].level_id);
+  await refreshBookmarks();
   saveLocal();
 }
 
@@ -2397,12 +2475,13 @@ function renderBookmarksList() {
 
 async function jumpToBookmark(b) {
   if (!b || !b.level_id) return;
+  clearNavHistory();
   if (b.level_id !== state.levelId) {
+    if (b.book) state.book = b.book;
     state.levelId = b.level_id;
     el.levelSelect.value = b.level_id;
     await loadLevel(b.level_id);
-  }
-  if (b.book && manifest && manifest.books && manifest.books[b.book]
+  } else if (b.book && manifest && manifest.books && manifest.books[b.book]
       && b.book !== state.book) {
     setBook(b.book);
   }
@@ -2522,6 +2601,7 @@ async function deleteProfileFromUI(p) {
 async function switchProfile(profileId, name) {
   const target = String(profileId || "default");
   if (target === state.profileId) { closeProfiles(); return; }
+  clearNavHistory();
   state.profileId = target;
   state.profileName = name || target;
   setApiProfile(target);
@@ -2605,6 +2685,7 @@ function applyDrawVisibility() {
   el.drawToolbar.classList.toggle("hidden", !state.drawVisible);
   el.drawToggle.classList.toggle("active", state.drawVisible);
   el.drawEdge.classList.toggle("hidden", state.drawVisible);
+  document.body.classList.toggle("draw-hidden", !state.drawVisible);
 }
 
 /* -------------------------------------------------------------- wire events */
@@ -2667,7 +2748,7 @@ function wireEvents() {
 
   on(el.splitBook, "click", (e) => {
     const btn = e.target.closest("button[data-book]");
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     state.splitBook = btn.dataset.book;
     syncSplitBookButtons();
     // Gate 7: with Auto on, follow the main unit into the newly chosen book.
@@ -2681,6 +2762,13 @@ function wireEvents() {
     state.splitPage = clamp(bookToPdfPage(Number(el.splitPage.value) || 1, state.splitBook),
                             1, splitPageCount());
     renderSplitPages();
+  });
+  on(el.splitPage, "keydown", (e) => {
+    if (e.key === "Enter") {
+      state.splitPage = clamp(bookToPdfPage(Number(el.splitPage.value) || 1, state.splitBook),
+                              1, splitPageCount());
+      renderSplitPages();
+    }
   });
   on(el.splitSync, "click", splitSyncUnit);
   on(el.splitAuto, "click", () => {
@@ -2752,9 +2840,9 @@ function wireEvents() {
     if (!btn) return;
     state.color = btn.dataset.color;
     for (const a of annos) a.setColor(state.color);
-    // Gate 14-UX: picking a colour while the Cursor tool is active means the
+    // Gate 14-UX: picking a colour while Cursor or Eraser is active means the
     // reader wants to draw right away — switch to the Pen.
-    if (state.tool === "cursor") setTool("pen");
+    if (state.tool === "cursor" || state.tool === "eraser") setTool("pen");
     syncToolButtons();
     saveLocal();
   });
@@ -2788,7 +2876,8 @@ function wireEvents() {
 
   document.querySelectorAll("#audio-bar .ab-controls button[data-rate]").forEach((btn) => {
     on(btn, "click", () => {
-      el.abAudio.playbackRate = Number(btn.dataset.rate);
+      state.audioRate = Number(btn.dataset.rate) || 1.0;
+      el.abAudio.playbackRate = state.audioRate;
       document.querySelectorAll("#audio-bar .ab-controls button[data-rate]").forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
@@ -2797,15 +2886,18 @@ function wireEvents() {
   on(el.audioClose, "click", () => setAudioBar(false));
 
   on(el.vmClose, "click", closeVideo);
+  on(el.vmSubs, "click", toggleVideoSubtitles);
   on(el.videoModal, "click", (e) => { if (e.target === el.videoModal) closeVideo(); });
   document.querySelectorAll("#video-modal .modal-controls button[data-rate]").forEach((btn) => {
     on(btn, "click", () => {
-      el.vmVideo.playbackRate = Number(btn.dataset.rate);
+      state.videoRate = Number(btn.dataset.rate) || 1.0;
+      el.vmVideo.playbackRate = state.videoRate;
       document.querySelectorAll("#video-modal .modal-controls button[data-rate]").forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
 
   on(document, "keydown", onKeyDown);
+  on(window, "pagehide", flushPendingSaves);
   on(window, "resize", scheduleRelayout);
   // Gate 7: both viewers share one rAF-coalesced callback so resizing an
   // observed element can never re-enter the observer in the same frame.
@@ -2900,6 +2992,12 @@ function undoLast() {
   if (target && target.undo()) target.save();
 }
 
+function flushPendingSaves() {
+  if (pendingPageSave || savePageTimer) savePageNow(true);
+  for (const a of annos) a.flushSave();
+  finishAllTextEditing();
+}
+
 function onKeyDown(e) {
   // Escape has a strict priority order (see Gate 4B addendum).
   if (e.key === "Escape" || e.code === "Escape") {
@@ -2909,6 +3007,9 @@ function onKeyDown(e) {
     if (!el.profilesModal.classList.contains("hidden")) { closeProfiles(); return; }
     if (isPinning()) { cancelPin(); setTool("cursor"); return; }
     if (finishAllTextEditing()) return;
+    if (editableTarget(e.target) && typeof e.target.blur === "function") {
+      e.target.blur();
+    }
     if (state.tool !== "cursor") { setTool("cursor"); return; }
     return;
   }
@@ -2916,7 +3017,9 @@ function onKeyDown(e) {
   if (editableTarget(e.target)) return;   // bug 4: never steal keys while typing
 
   // bug 4: compare on e.code so RU/any layout still works
-  if (e.ctrlKey && !e.altKey && e.code === "KeyZ") { e.preventDefault(); undoLast(); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyZ") {
+    e.preventDefault(); undoLast(); return;
+  }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
 
   const map = { KeyV: "cursor", KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyT: "text" };
@@ -2924,6 +3027,25 @@ function onKeyDown(e) {
 
   if (e.code === "ArrowRight") { e.preventDefault(); gotoPage(state.page + state.view); }
   else if (e.code === "ArrowLeft") { e.preventDefault(); gotoPage(state.page - state.view); }
+}
+
+async function reconcileActiveProfile() {
+  try {
+    const res = await apiFetch("/api/profiles");
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = Array.isArray(data.profiles) ? data.profiles : [];
+    state.profiles = list;
+    const activeId = data.active_profile || "default";
+    const match = list.find((p) => p.id === activeId) || list.find((p) => p.id === "default");
+    if (match) {
+      state.profileId = match.id;
+      state.profileName = match.name;
+      setApiProfile(match.id);
+      updateProfileButton();
+      saveLocal();
+    }
+  } catch (e) { /* ignore */ }
 }
 
 /* ------------------------------------------------------------------- start */
@@ -2940,6 +3062,9 @@ async function init() {
   el.splitToggle.classList.toggle("active", state.splitActive);
   el.splitHandle.classList.toggle("hidden", !state.splitActive);
   el.viewer.classList.toggle("text-mode", state.tool === "text");
+  syncToolButtons();
+  syncViewButtons();
+  syncZoomButtons();
   syncToolCursor();
   applySidebarWidth();
   applySplitRatio();
@@ -2949,16 +3074,26 @@ async function init() {
   syncSplitBookButtons();
   syncSplitAutoButton();
 
-  // Gate 6: first-run / empty library -> open the Library Setup dialog.
+  await reconcileActiveProfile();
+
+  // Gate 6: first-run / empty library -> open the Library Setup dialog (host only).
   const setup = await fetchSetupStatus();
   state.setupInfo = setup;
+  if (setup && setup.library_epoch) libraryEpoch = setup.library_epoch;
   applySetupVisibility();
-  if (setup && (!setup.source_valid || setup.manifest_count === 0)) {
-    await openSetup(setup.source_root || "");
+  if (setup && (!setup.source_valid || setup.manifest_count === 0 || setup.indexing)) {
+    if (setup.is_local_client !== false) {
+      await openSetup(setup.source_root || "");
+    } else {
+      status("The library is not configured on the host computer yet.");
+    }
   }
 
   const levels = await loadLevels();
-  if (!levels) return;
+  if (!levels) {
+    await refreshBookmarks();
+    return;
+  }
   await loadLevel(state.levelId);
   await refreshBookmarks();
   saveLocal();
