@@ -130,8 +130,8 @@ echo   Close this window to stop the player.
 echo ============================================================
 echo.
 
-rem -- Open the default browser after 2 s, in the background. --------------
-start "" /b ".\\runtime\\python.exe" -c "import time,webbrowser; time.sleep(2); webbrowser.open('http://127.0.0.1:8765')"
+rem -- Open the default browser once the server is listening (up to 15 s). --
+start "" /b ".\\runtime\\python.exe" -c "import time,urllib.request,webbrowser; end=time.time()+15; exec('while time.time()<end:\\n try:\\n  if urllib.request.urlopen(\"http://127.0.0.1:8765/api/setup/status\",timeout=1).status==200: break\\n except Exception: time.sleep(0.3)\\nwebbrowser.open(\"http://127.0.0.1:8765\")')"
 
 rem -- Run the server in the foreground; close this window to stop it. -----
 ".\\runtime\\python.exe" -m uvicorn src.server:app --host 127.0.0.1 --port 8765 --log-level warning
@@ -281,7 +281,7 @@ def copy_project() -> list[str]:
 def verify_default_pins(bundle: Path) -> None:
     """Gate 10B/10C: the auto-pin data files must ship inside the bundle."""
     missing = []
-    for name in ("default_pins.json", "default_offsets.json"):
+    for name in ("default_pins.json", "default_offsets.json", "default_page_map.json"):
         source = PROJECT_ROOT / "src" / name
         bundled = bundle / "src" / name
         if bundled.is_file():
