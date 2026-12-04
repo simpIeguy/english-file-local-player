@@ -55,6 +55,9 @@ const el = {
   drawToolbar: $("draw-toolbar"),
   splitToggle: $("split-toggle"),
   setupBtn: $("setup-btn"),
+  helpBtn: $("help-btn"),
+  helpModal: $("help-modal"),
+  helpClose: $("help-close"),
   setupModal: $("setup-modal"),
   setupClose: $("setup-close"),
   setupPath: $("setup-path"),
@@ -93,6 +96,7 @@ const el = {
   splitViewer: $("split-viewer"),
   splitPages: $("split-pages"),
   sidebar: $("sidebar"),
+  sidebarBackdrop: $("sidebar-backdrop"),
   sidebarHandle: $("sidebar-handle"),
   sidebarCollapse: $("sidebar-collapse"),
   sidebarEdge: $("sidebar-edge"),
@@ -210,6 +214,8 @@ let levelLoadSeq = 0;
 let libraryEpoch = 1;
 let currentVideo = null;
 let videoSubsOn = false;
+let activeAudioId = null;
+let lastSplitBookKey = null;
 
 /* Gate 7: ResizeObserver callbacks must never resize the observed elements in
  * the same frame ("ResizeObserver loop completed with undelivered
@@ -279,6 +285,7 @@ function setSidebarCollapsed(collapsed) {
   document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
   el.sidebarEdge.classList.toggle("hidden", !state.sidebarCollapsed);
   el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
+  if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
   saveLocal();
   setTimeout(relayout, 180);
 }
@@ -982,8 +989,8 @@ function relayout() {
   if (!wraps.length) return;
   const pad = 16;
   const gap = 12;
-  const availW = Math.max(120, el.viewer.clientWidth - pad);
-  const availH = Math.max(120, el.viewer.clientHeight - pad);
+  const availW = Math.max(120, el.viewer.clientWidth - pad - 2);
+  const availH = Math.max(120, el.viewer.clientHeight - pad - 2);
   const n = wraps.length;
   const a = aspect || 0.72;
 
@@ -1161,6 +1168,7 @@ async function onPinDelete(pin) {
   if (!window.confirm(`Delete pin "${pin.label || pin.media_id}"?`)) return;
   try { await apiFetch(`/api/pins/${pin.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
   for (const a of annos) a.removePin(pin.id);
+  status("Pin deleted.");
 }
 
 function startPinPlacement(mediaType, mediaId, label) {
@@ -1205,6 +1213,7 @@ async function placePin(x, y, wrap, anno) {
     });
     if (!res.ok) return;
     anno.addPin(await res.json());
+    status(`Pin [${pending.label}] placed.`);
   } catch (e) { /* ignore */ }
 }
 
@@ -1245,13 +1254,29 @@ function setupMedia() {
   }, true);
 }
 
+function syncActiveAudioCards() {
+  if (!el.tabAudio) return;
+  const playing = !!(el.abAudio && !el.abAudio.paused && hasTrack);
+  for (const card of el.tabAudio.querySelectorAll(".audio-card")) {
+    const isThis = !!(activeAudioId && card.dataset.audioId === activeAudioId);
+    card.classList.toggle("is-playing", isThis);
+    const pill = card.querySelector(".playing-pill");
+    if (pill) {
+      pill.classList.toggle("hidden", !isThis);
+      if (isThis) pill.textContent = playing ? "▶ Playing" : "❚❚ Paused";
+    }
+  }
+}
+
 function playAudio(audio) {
+  activeAudioId = audio.id;
   el.abTitle.textContent = audio.unit_id ? `${audio.label} · ${audio.unit_id}` : (audio.label || audio.id);
   el.abAudio.src = mediaUrl(audio.rel_path);
   el.abAudio.playbackRate = state.audioRate || 1.0;
   el.abAudio.play().catch(() => {});
   hasTrack = true;
   setAudioBar(true);
+  syncActiveAudioCards();
 }
 
 function updateSubtitlesButton() {
@@ -1401,7 +1426,8 @@ function renderAudioPanel() {
 
   for (const a of list) {
     const card = document.createElement("div");
-    card.className = "card audio-card";
+    card.className = "card audio-card" + (activeAudioId === a.id ? " is-playing" : "");
+    card.dataset.audioId = a.id;
     card.dataset.search = `${a.unit_id} ${a.label} ${a.id}`.toLowerCase();
 
     const row = document.createElement("div");
@@ -1423,6 +1449,10 @@ function renderAudioPanel() {
     }
     label.appendChild(unitBadge);
     label.appendChild(document.createTextNode(a.label || a.id));
+    const pill = document.createElement("span");
+    pill.className = "playing-pill" + (activeAudioId === a.id ? "" : " hidden");
+    pill.textContent = (el.abAudio && !el.abAudio.paused) ? "▶ Playing" : "❚❚ Paused";
+    label.appendChild(pill);
     row.appendChild(label);
 
     const btns = document.createElement("div");
@@ -1583,14 +1613,53 @@ function markNumbers(escaped) {
   return escaped.replace(/(^|\s)(\d{1,2})(?=\s|$)/g, '$1<span class="ak-num">$2</span>');
 }
 
+function shouldUnwrapAkLine(prev, next) {
+  if (!prev || !next) return false;
+  if (/^[a-z]\s+/.test(next) || /^\d{1,2}\s+/.test(next)) return false;
+  if (/^[A-Z]\s+/.test(next) || /^=/.test(next)) return false;
+  if (/[=:]/.test(next) || /\s\/[^/]+\/\s*=/.test(next)) return false;
+  if (/^\S+\s*:/.test(next)) return false;
+  if (/[.!?]$/.test(prev)) return false;
+  return /-$/.test(prev) || /[,;]$/.test(prev) || /^[a-z]/.test(next) ||
+    /\b(of|the|a|an|to|for|and|or|in|on|with|their|your|his|her|its|from|by|as|is|are|was|were)$/i.test(prev);
+}
+
+function joinAkLines(lines) {
+  const out = [];
+  for (const raw of lines) {
+    const ln = raw.trim();
+    if (!ln) continue;
+    if (out.length && shouldUnwrapAkLine(out[out.length - 1], ln)) {
+      const prev = out[out.length - 1];
+      out[out.length - 1] = prev.endsWith("-") ? (prev + ln) : (prev + " " + ln);
+    } else {
+      out.push(ln);
+    }
+  }
+  return out;
+}
+
 export function formatAnswerKeyHtml(text) {
   if (!text) return '<div class="ak-empty">(no answer key for this book/level)</div>';
   const lines = String(text).split("\n").map((l) => l.trim());
   const sections = [];
   const loose = [];
   let current = null;
+  let activeRow = null;
+  const seenGb = new Set();
+
+  const flushRow = () => {
+    if (!activeRow) return;
+    const joined = joinAkLines(activeRow.lines).map((ln) => markNumbers(escapeHtml(ln))).join("<br>");
+    const html = `<div class="ak-row"><span class="ak-badge">${escapeHtml(activeRow.badge)}</span>` +
+      `<span class="ak-text">${joined}</span></div>`;
+    if (current) current.body.push(html);
+    else loose.push(html);
+    activeRow = null;
+  };
 
   const push = (html) => {
+    flushRow();
     if (current) current.body.push(html);
     else loose.push(html);
   };
@@ -1603,8 +1672,17 @@ export function formatAnswerKeyHtml(text) {
     // section ("GRAMMAR BANK 9B") — recognise them before the numbered headers.
     let gb = line.match(/^GRAMMAR BANK\s+([0-9]{1,2}[A-C])$/i);
     if (gb) {
+      flushRow();
+      const unitCode = gb[1].toUpperCase();
+      const isUpper = line === line.toUpperCase();
+      let label = `GRAMMAR BANK ${unitCode}`;
+      if (seenGb.has(unitCode)) {
+        label = isUpper ? `GRAMMAR PRACTICE ${unitCode}` : `GRAMMAR BANK ${unitCode} (SB)`;
+      } else {
+        seenGb.add(unitCode);
+      }
       current = {
-        head: `<span class="ak-htext">GRAMMAR BANK ${escapeHtml(gb[1].toUpperCase())}</span>`,
+        head: `<span class="ak-htext">${escapeHtml(label)}</span>`,
         body: [],
         cls: " ak-grammar",
       };
@@ -1615,15 +1693,17 @@ export function formatAnswerKeyHtml(text) {
     // Section header, e.g. "1 VOCABULARY FROM", "2 GRAMMAR", "3 PRONUNCIATION"
     let m = line.match(/^(\d+)\s+([A-Z][A-Z0-9&'’\/\- ]{2,})(.*)$/);
     if (m) {
+      flushRow();
       let head = (m[2].trim() + " " + m[3].trim()).trim();
-      // Gate 7 (P1-7): an ALL-CAPS header wrapped onto a second line
-      // ("4 WORDS AND PHRASES TO" / "LEARN") is rejoined into one header.
       while (i + 1 < lines.length) {
         const nxt = lines[i + 1];
-        if (!nxt || /^\d/.test(nxt)) break;
-        if (!/^[A-Z][A-Z\s&'’\/\-]{1,}$/.test(nxt)) break;
+        if (!nxt || /^\d/.test(nxt) || /^[a-h]\s+/.test(nxt) || /^[a-h]$/.test(nxt)) break;
+        const isCaps = /^[A-Z][A-Z\s&'’\/\-]{1,}$/.test(nxt);
+        const isLowerTail = !isCaps && nxt.length <= 32 && !/[=:\/]/.test(nxt) && /^[a-z]/.test(nxt);
+        if (!isCaps && !isLowerTail) break;
         head += " " + nxt;
         i++;
+        if (isLowerTail) break;
       }
       current = {
         head: `<span class="ak-hnum">${m[1]}</span>` +
@@ -1634,16 +1714,22 @@ export function formatAnswerKeyHtml(text) {
       continue;
     }
 
-    // Sub-item row, e.g. "a  2  d   3  b"
-    m = line.match(/^([a-z])\s+(.*)$/);
-    if (m) {
-      push(`<div class="ak-row"><span class="ak-badge">${escapeHtml(m[1])}</span>` +
-        `<span class="ak-text">${markNumbers(escapeHtml(m[2]))}</span></div>`);
+    // Sub-item row, e.g. "a  2  d   3  b" or standalone "c"
+    m = line.match(/^([a-z])(?:\s+(.*))?$/);
+    if (m && (m[2] !== undefined || /^[a-h]$/.test(line))) {
+      flushRow();
+      activeRow = { badge: m[1], lines: m[2] ? [m[2]] : [] };
+      continue;
+    }
+
+    if (activeRow) {
+      activeRow.lines.push(line);
       continue;
     }
 
     push(`<div class="ak-line">${markNumbers(escapeHtml(line))}</div>`);
   }
+  flushRow();
 
   // Gate 14C: every section is a collapsed <details> micro-spoiler, so the
   // sidebar shows a tidy list and only the section the student opens reveals
@@ -1955,7 +2041,11 @@ function renderSplitPages() {
   // whatever survives/rebuilds at the end of each branch.
   pageScaleObserver.disconnect();
   el.splitPages.innerHTML = "";
-  splitAspect = 0;
+  const splitKey = `${state.levelId}:${state.splitBook}`;
+  if (splitKey !== lastSplitBookKey) {
+    splitAspect = 0;
+    lastSplitBookKey = splitKey;
+  }
   if (!manifest || !state.splitActive) { refreshPageScaleObservers(); return; }
   const book = state.splitBook;
   if (!manifest.books || !manifest.books[book]) {
@@ -2005,8 +2095,8 @@ function applySplitImageScale() {
 function relayoutSplit() {
   const wrap = el.splitPages.querySelector(".page-wrap");
   if (!wrap) return;
-  const availW = Math.max(120, el.splitViewer.clientWidth - 24);
-  const availH = Math.max(120, el.splitViewer.clientHeight - 24);
+  const availW = Math.max(120, el.splitViewer.clientWidth - 26);
+  const availH = Math.max(120, el.splitViewer.clientHeight - 26);
   const a = splitAspect || aspect || 0.72;
   const fit = Math.max(40, Math.min(availW, availH * a));
   const target = state.splitZoomMode === "custom"
@@ -2798,6 +2888,9 @@ function wireEvents() {
   wireSidebarResize();
 
   on(el.setupBtn, "click", () => openSetup());
+  on(el.helpBtn, "click", () => { if (el.helpModal) el.helpModal.classList.remove("hidden"); });
+  on(el.helpClose, "click", () => { if (el.helpModal) el.helpModal.classList.add("hidden"); });
+  on(el.helpModal, "click", (e) => { if (e.target === el.helpModal) el.helpModal.classList.add("hidden"); });
   on(el.setupClose, "click", closeSetup);
   on(el.setupCancel, "click", closeSetup);
   on(el.setupBrowse, "click", setupBrowse);
@@ -2838,6 +2931,7 @@ function wireEvents() {
 
   on(el.sidebarCollapse, "click", () => setSidebarCollapsed(true));
   on(el.sidebarEdge, "click", () => setSidebarCollapsed(false));
+  on(el.sidebarBackdrop, "click", () => setSidebarCollapsed(true));
 
   on(el.toolModes, "click", (e) => {
     const btn = e.target.closest("button[data-tool]");
@@ -2892,6 +2986,9 @@ function wireEvents() {
   on(el.abBack, "click", () => { el.abAudio.currentTime = Math.max(0, el.abAudio.currentTime - 5); });
   on(el.abFwd, "click", () => { el.abAudio.currentTime = el.abAudio.currentTime + 5; });
   on(el.audioClose, "click", () => setAudioBar(false));
+  on(el.abAudio, "play", syncActiveAudioCards);
+  on(el.abAudio, "pause", syncActiveAudioCards);
+  on(el.abAudio, "ended", syncActiveAudioCards);
 
   on(el.vmClose, "click", closeVideo);
   on(el.vmSubs, "click", toggleVideoSubtitles);
@@ -3009,6 +3106,7 @@ function flushPendingSaves() {
 function onKeyDown(e) {
   // Escape has a strict priority order (see Gate 4B addendum).
   if (e.key === "Escape" || e.code === "Escape") {
+    if (el.helpModal && !el.helpModal.classList.contains("hidden")) { el.helpModal.classList.add("hidden"); return; }
     if (!el.setupModal.classList.contains("hidden")) { closeSetup(); return; }
     if (!el.videoModal.classList.contains("hidden")) { closeVideo(); return; }
     if (!el.bookmarkModal.classList.contains("hidden")) { closeBookmarkModal(); return; }
@@ -3023,6 +3121,23 @@ function onKeyDown(e) {
   }
 
   if (editableTarget(e.target)) return;   // bug 4: never steal keys while typing
+
+  if (e.key === "?" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    if (el.helpModal) el.helpModal.classList.toggle("hidden");
+    return;
+  }
+
+  if (e.code === "Space" && !e.ctrlKey && !e.altKey && !e.metaKey && hasTrack &&
+      el.videoModal.classList.contains("hidden") && el.setupModal.classList.contains("hidden") &&
+      el.bookmarkModal.classList.contains("hidden") && el.profilesModal.classList.contains("hidden") &&
+      (!el.helpModal || el.helpModal.classList.contains("hidden"))) {
+    if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
+    e.preventDefault();
+    if (el.abAudio.paused) el.abAudio.play().catch(() => {});
+    else el.abAudio.pause();
+    return;
+  }
 
   // bug 4: compare on e.code so RU/any layout still works
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyZ") {
@@ -3058,7 +3173,11 @@ async function reconcileActiveProfile() {
 
 /* ------------------------------------------------------------------- start */
 async function init() {
+  const hadStoredState = !!localStorage.getItem(LS_KEY);
   loadLocal();
+  if (!hadStoredState && window.innerWidth <= 960) {
+    state.sidebarCollapsed = true;
+  }
   updateProfileButton();
   updateBackButton();
   wireEvents();
@@ -3066,6 +3185,7 @@ async function init() {
   document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
   el.sidebarEdge.classList.toggle("hidden", !state.sidebarCollapsed);
   el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
+  if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
   el.drawToggle.classList.toggle("active", state.drawVisible);
   el.splitToggle.classList.toggle("active", state.splitActive);
   el.splitHandle.classList.toggle("hidden", !state.splitActive);

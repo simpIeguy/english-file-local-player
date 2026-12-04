@@ -306,7 +306,7 @@ def _jump_back_map(level_id: str, book: str = "sb") -> dict:
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
-app = FastAPI(title="English File Local Player", version="1.2.0")
+app = FastAPI(title="English File Local Player", version="1.3.0")
 
 
 @app.middleware("http")

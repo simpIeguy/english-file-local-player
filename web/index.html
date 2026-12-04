@@ -74,71 +74,81 @@
         <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span id="profile-label" class="profile-name">Default</span>
       </button>
+      <button id="help-btn" class="icon-btn" title="Keyboard shortcuts (?)">?</button>
       <button id="setup-btn" class="icon-btn" title="Library setup — choose the English File folder (⚙)">⚙</button>
       <button id="fs-btn" class="icon-btn" title="Fullscreen">⛶</button>
     </div>
   </header>
 
-  <div id="draw-toolbar" class="draw-toolbar">
-    <div class="seg" id="tool-modes" role="group" aria-label="Tool">
-      <button data-tool="cursor" class="active" title="Cursor (V)">Cursor</button>
-      <button data-tool="pen" title="Pen (P)">Pen</button>
-      <button data-tool="highlighter" title="Highlighter (H)">Highlighter</button>
-      <button data-tool="eraser" title="Eraser (E)">Eraser</button>
-      <button data-tool="text" title="Text box (T)">Text</button>
-    </div>
-    <div class="colors" id="tool-colors" role="group" aria-label="Colour">
-      <button data-color="#ef4444" style="--c:#ef4444" class="color-swatch" title="Red"></button>
-      <button data-color="#3b82f6" style="--c:#3b82f6" class="color-swatch active" title="Blue"></button>
-      <button data-color="#22c55e" style="--c:#22c55e" class="color-swatch" title="Green"></button>
-      <button data-color="#facc15" style="--c:#facc15" class="color-swatch" title="Yellow"></button>
-    </div>
-    <div class="seg" id="tool-sizes" role="group" aria-label="Size">
-      <button data-size="S" title="Small">S</button>
-      <button data-size="M" class="active" title="Medium">M</button>
-      <button data-size="L" title="Large">L</button>
-    </div>
-    <div class="seg" id="tool-actions" role="group" aria-label="Edit">
-      <button id="undo-btn" title="Undo (Ctrl+Z)">Undo</button>
-      <button id="clear-btn" title="Clear annotations on this page">Clear Page</button>
-    </div>
-    <span class="spacer"></span>
-    <button id="draw-hide" class="icon-btn" title="Hide the drawing toolbar"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 10l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  </div>
-
   <main id="layout">
-    <section id="viewer">
-      <div id="pages"></div>
-      <div id="viewer-status" class="muted"></div>
-    </section>
-
-    <div id="split-handle" class="split-handle hidden" title="Drag to resize the split panes"></div>
-
-    <section id="split-pane" class="hidden">
-      <div id="split-head">
-        <div class="seg" id="split-book" role="group" aria-label="Split book">
-          <button data-book="tg" class="active">TG</button>
-          <button data-book="wb">WB</button>
-          <button data-book="sb">SB</button>
+    <div id="workspace">
+      <div id="draw-toolbar" class="draw-toolbar">
+        <div class="seg" id="tool-modes" role="group" aria-label="Tool">
+          <button data-tool="cursor" class="active" title="Cursor — select & drag pins/text (V)">Cursor</button>
+          <button data-tool="pen" title="Pen — freehand draw (P)">Pen</button>
+          <button data-tool="highlighter" title="Highlighter (H)">Highlighter</button>
+          <button data-tool="eraser" title="Eraser — remove strokes (E)">Eraser</button>
+          <button data-tool="text" title="Text box — click page to type (T)">Text</button>
         </div>
-        <div class="pager">
-          <button id="split-prev" title="Previous page"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-          <input id="split-page" type="number" min="1" value="1" aria-label="Split page">
-          <span id="split-total" class="muted">/ 1</span>
-          <button id="split-next" title="Next page"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="colors" id="tool-colors" role="group" aria-label="Colour">
+          <button data-color="#ef4444" style="--c:#ef4444" class="color-swatch" title="Red"></button>
+          <button data-color="#3b82f6" style="--c:#3b82f6" class="color-swatch active" title="Blue"></button>
+          <button data-color="#22c55e" style="--c:#22c55e" class="color-swatch" title="Green"></button>
+          <button data-color="#facc15" style="--c:#facc15" class="color-swatch" title="Yellow"></button>
         </div>
-        <button id="split-sync" title="Jump to the active unit">Sync</button>
-        <button id="split-auto" class="active" title="Auto-sync the right panel when the active unit changes">Auto</button>
-        <span class="split-zoom" role="group" aria-label="Split view zoom">
-          <button id="split-zoom-out" title="Zoom out the right panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          <span id="split-zoom-value" class="muted" title="100% = Fit">100%</span>
-          <button id="split-zoom-in" title="Zoom in the right panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          <button id="split-zoom-fit" class="active" title="Fit the right panel">Fit</button>
-        </span>
+        <div class="seg" id="tool-sizes" role="group" aria-label="Size">
+          <button data-size="S" title="Small">S</button>
+          <button data-size="M" class="active" title="Medium">M</button>
+          <button data-size="L" title="Large">L</button>
+        </div>
+        <div class="seg" id="tool-actions" role="group" aria-label="Edit">
+          <button id="undo-btn" title="Undo last stroke (Ctrl+Z)">Undo</button>
+          <button id="clear-btn" title="Clear annotations on this page">Clear Page</button>
+        </div>
+        <span class="spacer"></span>
+        <button id="draw-hide" class="icon-btn" title="Hide the drawing toolbar"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 10l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
-      <div id="split-viewer"><div id="split-pages"></div></div>
-    </section>
 
+      <div id="workspace-panes">
+        <section id="viewer">
+          <div id="pages"></div>
+          <div id="viewer-status" class="muted"></div>
+        </section>
+
+        <div id="split-handle" class="split-handle hidden" title="Drag to resize the split panes"></div>
+
+        <section id="split-pane" class="hidden">
+          <div id="split-head">
+            <div class="seg" id="split-book" role="group" aria-label="Split book">
+              <button data-book="tg" class="active">TG</button>
+              <button data-book="wb">WB</button>
+              <button data-book="sb">SB</button>
+            </div>
+            <div class="pager">
+              <button id="split-prev" title="Previous page"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <input id="split-page" type="number" min="1" value="1" aria-label="Split page">
+              <span id="split-total" class="muted">/ 1</span>
+              <button id="split-next" title="Next page"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+            <button id="split-sync" title="Jump to the active unit">Sync</button>
+            <button id="split-auto" class="active" title="Auto-sync the right panel when the active unit changes">Auto</button>
+            <span class="split-zoom" role="group" aria-label="Split view zoom">
+              <button id="split-zoom-out" title="Zoom out the right panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+              <span id="split-zoom-value" class="muted" title="100% = Fit">100%</span>
+              <button id="split-zoom-in" title="Zoom in the right panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+              <button id="split-zoom-fit" class="active" title="Fit the right panel">Fit</button>
+            </span>
+          </div>
+          <div id="split-viewer"><div id="split-pages"></div></div>
+        </section>
+
+        <div id="pin-hint" class="hidden"></div>
+        <button id="back-btn" class="back-btn hidden" title="Return to the page you jumped from">↩ Back</button>
+        <button id="draw-edge" class="edge-tab edge-draw hidden" title="Show Drawing Tools"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+    </div>
+
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
     <div id="sidebar-handle" class="sidebar-handle" title="Drag to resize the side panel"></div>
 
     <aside id="sidebar">
@@ -185,12 +195,7 @@
     </aside>
   </main>
 
-  <div id="pin-hint" class="hidden"></div>
-
-  <button id="back-btn" class="back-btn hidden" title="Return to the page you jumped from">↩ Back</button>
-
   <button id="sidebar-edge" class="edge-tab edge-right hidden" title="Show Media &amp; Keys"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  <button id="draw-edge" class="edge-tab edge-draw hidden" title="Show Drawing Tools"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 
   <div id="setup-modal" class="modal hidden">
     <div class="modal-box setup-box">
@@ -278,6 +283,28 @@
         <button data-rate="1.25">1.25×</button>
         <button id="vm-subs" class="hidden">Subtitles: OFF</button>
       </div>
+    </div>
+  </div>
+
+  <div id="help-modal" class="modal hidden">
+    <div class="modal-box help-box">
+      <div class="modal-head">
+        <span>Keyboard Shortcuts &amp; Tips</span>
+        <button id="help-close" title="Close (Esc)">✕</button>
+      </div>
+      <div class="help-grid">
+        <div class="help-item"><kbd>V</kbd><span>Cursor (select &amp; drag pins/text)</span></div>
+        <div class="help-item"><kbd>P</kbd><span>Pen (or click any colour swatch)</span></div>
+        <div class="help-item"><kbd>H</kbd><span>Highlighter</span></div>
+        <div class="help-item"><kbd>E</kbd><span>Eraser</span></div>
+        <div class="help-item"><kbd>T</kbd><span>Text note on page</span></div>
+        <div class="help-item"><kbd>Ctrl+Z</kbd><span>Undo last stroke</span></div>
+        <div class="help-item"><kbd>Space</kbd><span>Play / Pause active audio</span></div>
+        <div class="help-item"><kbd>←</kbd> / <kbd>→</kbd><span>Previous / Next page</span></div>
+        <div class="help-item"><kbd>Ctrl+Wheel</kbd><span>Smooth zoom (75%–400%)</span></div>
+        <div class="help-item"><kbd>Esc</kbd><span>Close dialog / exit edit / reset to Cursor</span></div>
+      </div>
+      <p class="help-tip muted">Tip: Audio, Video &amp; Jump pins work with any tool active. Hold <b>Ctrl</b> when clicking a <b>↪ p.XX</b> pin to open it in Split-View.</p>
     </div>
   </div>
 

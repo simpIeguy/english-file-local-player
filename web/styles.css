@@ -29,9 +29,18 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
+  color-scheme: dark;
   font: 13.5px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
   overflow: hidden;
 }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #364154 transparent;
+}
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #333e50; border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: #47556d; }
 body { display: flex; flex-direction: column; }
 /* Gate 6B hotfix v1.0.2: while the sidebar is collapsed, dock tabs hug the rail. */
 body.sidebar-collapsed { --dock-offset: 40px; }
@@ -94,9 +103,10 @@ button.active,
   overflow-x: auto;
   overflow-y: hidden;
 }
+#topbar > * { flex-shrink: 0; }
 #topbar::-webkit-scrollbar { height: 4px; }
 #topbar::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
-#topbar .brand { font-weight: 800; letter-spacing: .3px; }
+#topbar .brand { font-weight: 800; letter-spacing: .3px; padding: 0 4px; }
 
 /* Gate 6B v1.0.3: one uniform 28px control height + flex centering, shared
    with the Split-View mini header so both bars line up perfectly. */
@@ -119,8 +129,8 @@ button.active,
 #topbar .seg, #split-head .seg { padding: 0; }
 #topbar button.icon-btn, #split-head button.icon-btn { width: 28px; padding: 0; }
 #topbar button svg, #split-head button svg { display: block; flex-shrink: 0; }
-#level-select { max-width: 195px; min-width: 170px; }
-#unit-select { flex: 1 1 150px; max-width: 220px; min-width: 84px; }
+#level-select { max-width: 175px; min-width: 145px; }
+#unit-select { flex: 1 1 135px; max-width: 205px; min-width: 96px; }
 
 /* Gate 14H: every control cluster is ONE capsule — a single outer border, a
    single background, and hairline dividers between the inner buttons. */
@@ -210,7 +220,7 @@ button.active,
   gap: 4px;
   margin-left: auto;
 }
-#topbar .mode-btn { gap: 6px; padding: 0 10px; }
+#topbar .mode-btn { gap: 5px; padding: 0 8px; }
 #topbar .mode-btn .btn-text { font-size: 12px; font-weight: 600; letter-spacing: .2px; }
 /* Gate 14H: one noble blue accent for every active control (Draw, Split, 1P/2P,
    Fit/W, Cursor..Text, S/M/L).  The generic ``.seg button.active`` rule already
@@ -229,6 +239,8 @@ button.active,
   overflow-x: auto;
   overflow-y: hidden;
 }
+.draw-toolbar > * { flex-shrink: 0; }
+.draw-toolbar > .spacer { flex: 1 1 auto; min-width: 8px; }
 /* bug 1: fully removed from layout — no empty strip, real height 0 */
 .draw-toolbar.hidden { display: none !important; flex: 0 0 0; }
 .draw-toolbar::-webkit-scrollbar { height: 0; }
@@ -236,7 +248,7 @@ button.active,
 /* Gate 14H: tool modes and Undo/Clear Page are monolithic capsules too. */
 .draw-toolbar .seg { height: 26px; }
 .draw-toolbar .seg button { height: 100%; padding: 0 9px; }
-#draw-hide { margin-right: calc(var(--dock-offset) + 4px); }
+#draw-hide { width: 28px; padding: 0; }
 
 .colors { display: inline-flex; gap: 7px; }
 .colors button {
@@ -249,7 +261,22 @@ button.active,
 .card-btns .play-btn svg { display: block; }
 
 /* ----------------------------------------------------------------- layout */
-#layout { flex: 1 1 auto; min-height: 0; display: flex; }
+#layout { flex: 1 1 auto; min-height: 0; display: flex; position: relative; }
+#workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#workspace-panes {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
 
 #viewer {
   flex: 1 1 0;
@@ -533,6 +560,20 @@ body.col-resizing #viewer, body.col-resizing #split-pane { pointer-events: none;
 .card .label .unit.file-badge {
   color: var(--accent); border-color: var(--accent);
 }
+.card.audio-card.is-playing {
+  border-color: var(--accent);
+  background: rgba(37, 99, 235, 0.14);
+}
+.playing-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, .18);
+  border: 1px solid rgba(59, 130, 246, .45);
+  border-radius: 999px;
+  padding: 1px 6px;
+  flex: 0 0 auto;
+}
 .card-btns { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .card-btns .mini { padding: 2px 8px; height: 25px; font-size: 12px; }
 .card-btns .pin-btn { padding: 2px 6px; }
@@ -672,8 +713,10 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 
 /* ------------------------------------------------------------- pin hint */
 #pin-hint {
-  position: fixed; top: 92px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
   z-index: 45;
+  max-width: calc(100% - 24px);
+  text-align: center;
   background: var(--accent-2); color: #fff;
   padding: 7px 14px; border-radius: 9px;
   font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.5);
@@ -700,28 +743,24 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
   box-shadow: 0 5px 16px rgba(0, 0, 0, 0.75);
 }
 .edge-tab svg { display: block; pointer-events: none; }
-/* Gate 14-Fix: keep the tabs clear of the window's vertical scrollbar so a
-   click near the right edge still scrolls the page instead of hitting a tab. */
+/* Keep the tabs clear of scrollbars and never colliding with each other. */
 .edge-right {
-  top: calc(var(--topbar-h) + 4px);
-  right: 20px;
+  top: calc(var(--topbar-h) + 8px);
+  right: 12px;
   transform: none;
   border-right: 0;
   border-top-right-radius: 0; border-bottom-right-radius: 0;
-  padding: 8px 5px;
+  padding: 8px 6px;
 }
-/* Gate 6B hotfix v1.0.2: the draw tab hugs the right edge, clear of the
-   window scrollbar, so it never covers the collapse/expand controls. */
 .edge-draw {
-  top: var(--topbar-h);
-  right: calc(var(--sidebar-w) + 16px);
-  padding: 7px 10px;
+  position: absolute;
+  top: 0;
+  right: 18px;
+  padding: 6px 10px;
+  border-top: 0;
   border-top-left-radius: 0; border-top-right-radius: 0;
 }
 body.sidebar-collapsed .edge-draw { right: 54px; }
-
-/* Gate 7: when the drawing toolbar is open, push the side-panel tab below it. */
-#draw-toolbar:not(.hidden) ~ #sidebar-edge { top: calc(var(--topbar-h) + 40px); }
 
 /* ----------------------------------------------------------------- modal */
 .modal { position: fixed; inset: 0; z-index: 2000; background: rgba(4,7,12,.82); display: flex; align-items: center; justify-content: center; }
@@ -847,7 +886,7 @@ body.sidebar-collapsed .edge-draw { right: 54px; }
 .bms-box { width: min(760px, 94vw); }
 .bms-filter { display: flex; gap: 8px; margin-bottom: 10px; }
 .bms-filter input { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 10px; cursor: text; }
-.bms-filter select { flex: 0 0 190px; height: 32px; }
+.bms-filter select { flex: 0 1 148px; min-width: 105px; height: 32px; }
 .bms-list { max-height: min(62vh, 560px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
 .bms-empty { padding: 26px 10px; text-align: center; color: var(--fg-dim); }
 .bm-card {
@@ -958,22 +997,17 @@ body.sidebar-collapsed .edge-draw { right: 54px; }
 /* Floating "↩ Back to p.XX" button. */
 #back-btn,
 .back-btn {
-  /* Parked at top-left under the topbar + draw toolbar so it never overlaps
-     drawing tools, the sidebar audio player, or page controls. */
-  position: fixed;
-  top: 88px;
+  /* Parked inside #workspace-panes top-left so it never overlaps toolbars or sidebar tabs. */
+  position: absolute;
+  top: 10px;
   left: 12px;
   bottom: auto;
-  z-index: 1000;
+  z-index: 44;
   height: 32px; padding: 0 14px;
   background: var(--bg-3); border: 1px solid var(--accent);
   color: var(--fg); border-radius: 999px; font-weight: 600;
   box-shadow: 0 8px 24px rgba(0,0,0,.5);
   cursor: pointer;
-}
-body.draw-hidden #back-btn,
-body.draw-hidden .back-btn {
-  top: 52px;
 }
 #back-btn:hover,
 .back-btn:hover { background: var(--accent-2); }
@@ -1031,4 +1065,89 @@ body.draw-hidden .back-btn {
 #tab-keys[data-book="wb"] [data-key-book="sb"],
 #tab-keys[data-book="sb"] [data-key-book="wb"] {
   display: none !important;
+}
+
+/* ----------------------------------------------------- shortcuts help modal */
+.help-box { width: min(520px, 92vw); }
+.help-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 14px;
+  margin-top: 6px;
+}
+.help-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: #d7e0ee;
+}
+.help-item kbd {
+  flex: 0 0 auto;
+  min-width: 58px;
+  text-align: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  color: #fff;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.help-tip {
+  margin: 14px 0 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* ------------------------------------------- tablet / phone responsive (LAN) */
+.sidebar-backdrop { display: none; }
+
+@media (max-width: 960px) {
+  #sidebar-handle { display: none !important; }
+  #sidebar {
+    position: fixed;
+    top: var(--topbar-h);
+    right: 0;
+    bottom: 0;
+    width: min(360px, 90vw);
+    max-width: 90vw;
+    z-index: 600;
+    box-shadow: -10px 0 32px rgba(0, 0, 0, .65);
+    transition: transform .18s ease;
+  }
+  #sidebar.collapsed {
+    display: flex;
+    width: min(360px, 90vw);
+    transform: translateX(105%);
+    pointer-events: none;
+  }
+  .sidebar-backdrop:not(.hidden) {
+    display: block;
+    position: fixed;
+    inset: var(--topbar-h) 0 0 0;
+    background: rgba(4, 7, 12, .55);
+    z-index: 590;
+  }
+  body.sidebar-collapsed .edge-draw { right: 52px; }
+  #level-select { min-width: 120px; max-width: 150px; }
+  #unit-select { min-width: 96px; max-width: 160px; }
+}
+
+@media (max-width: 720px) {
+  #workspace-panes { flex-direction: column; }
+  .split-handle {
+    flex: 0 0 5px;
+    width: 100%;
+    cursor: row-resize;
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid var(--bg-2);
+    border-bottom: 1px solid var(--bg-2);
+  }
+  #split-pane { border-left: 0; border-top: 1px solid var(--line); }
+  #split-head { gap: 4px; padding: 4px 6px; }
 }
