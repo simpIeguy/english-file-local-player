@@ -905,7 +905,23 @@ JUMP_REF_RE = re.compile(
     r"(?<![\d.])(?:p\s*\.|page)\s*(\d{1,3})(?!\d)(?!\s*[\u2013\-\u2014]\s*\d)",
     re.I,
 )
+COMPACT_BANK_JUMP_RE = re.compile(
+    r"(?:Bank|phrases)\s*\d{1,2}\s*p\s*\.\s*(\d{1,3})(?!\d)(?!\s*[\u2013\-\u2014]\s*\d)",
+    re.I,
+)
+JUMP_BACK_RANGE_RE = re.compile(
+    r"(?:(?:[\u25c0\u25c4\u2190])\s*(?:p\s*\.?\s*)?|(?<![\d.])(?:p\s*\.|page)\s*)(\d{1,3})(?!\d)",
+    re.I,
+)
 JUMP_MAX_BOX_LEN = 48
+_SKIP_BACK_PAGE_WORDS = (
+    "reproduced by permission",
+    "acknowledgements",
+    "photo credits",
+    "shutterstock",
+    "the publisher would like to thank",
+    "teacher's guide photocopiable",
+)
 
 
 def find_bank_refs(boxes, offset, page_h, page_map_data=None) -> dict:
@@ -954,7 +970,8 @@ def find_bank_refs(boxes, offset, page_h, page_map_data=None) -> dict:
     return refs
 
 
-def find_jump_pins(boxes, offset, page_num, page_count, page_map_data=None):
+def find_jump_pins(boxes, offset, page_num, page_count, page_map_data=None,
+                   allow_range: bool = False):
     """Ready-to-store ``jump`` pins for the printed references on one page.
 
     Gate 14E: the badge sits on the page number itself, ``label`` carries the
@@ -968,34 +985,36 @@ def find_jump_pins(boxes, offset, page_num, page_count, page_map_data=None):
     """
     shift = int(offset or 0)
     found = {}
+    patterns = (JUMP_BACK_RANGE_RE,) if allow_range else (JUMP_REF_RE, COMPACT_BANK_JUMP_RE)
     for b in boxes:
         text = (b["text"] or "").strip()
         if not text or len(text) > JUMP_MAX_BOX_LEN:
             continue
-        for m in JUMP_REF_RE.finditer(text):
-            printed = int(m.group(1))
-            target = None
-            if page_map_data:
-                target = page_map_data.get(printed)
-            if target is None:
-                target = printed + shift
-            if printed < 1 or not (1 <= target <= int(page_count)):
-                continue
-            if target == int(page_num):
-                continue
-            media_id = "p_%d" % target
-            if media_id in found:
-                continue
-            x0, y0, x1, y1 = b["box"]
-            chars = max(len(text), 1)
-            found[media_id] = {
-                "media_type": "jump",
-                "media_id": media_id,
-                "label": "↪ p.%d" % printed,
-                "x": x0 + (m.start(1) / float(chars)) * (x1 - x0),
-                "y": 0.5 * (y0 + y1),
-                "evidence": text,
-            }
+        for pat in patterns:
+            for m in pat.finditer(text):
+                printed = int(m.group(1))
+                target = None
+                if page_map_data:
+                    target = page_map_data.get(printed)
+                if target is None:
+                    target = printed + shift
+                if printed < 1 or not (1 <= target <= int(page_count)):
+                    continue
+                if target == int(page_num):
+                    continue
+                media_id = "p_%d" % target
+                if media_id in found:
+                    continue
+                x0, y0, x1, y1 = b["box"]
+                chars = max(len(text), 1)
+                found[media_id] = {
+                    "media_type": "jump",
+                    "media_id": media_id,
+                    "label": "↪ p.%d" % printed,
+                    "x": x0 + (m.start(1) / float(chars)) * (x1 - x0),
+                    "y": 0.5 * (y0 + y1),
+                    "evidence": text,
+                }
     return list(found.values())
 
 
@@ -1496,29 +1515,27 @@ def process_level_jumps_only(level_id: str, args, only_unit=None) -> dict:
             summary.append({"unit": uid, "pages": pages, "jumps": found,
                             "labels": labels})
 
-        # Gate 14F: the Bank pages at the end of the book carry a printed
-        # "◀ p.70" style reference back to the lesson.  Scan every page that a
-        # lesson jump leads to and mirror those references as return pins.
+        # Gate 14F/16B: the Bank / Writing pages at the end of the book carry a
+        # printed "◀ p.70" style reference back to the lesson.  Scan all
+        # non-credits pages from ``bank_floor`` onwards so even Writing Bank or
+        # Bank pages reached via un-linked text get their return pins.
         lesson_pages = set()
         for pages in ranges.values():
             lesson_pages.update(pages)
         pages_out = out.setdefault(level_id, {}).setdefault("sb", {})
         bank_floor = (max(lesson_pages) + 1) if lesson_pages else page_count + 1
-        targets = set()
-        for key, pins in pages_out.items():
-            for pin in pins:
-                if pin.get("media_type") != "jump":
-                    continue
-                m = re.match(r"^p_(\d+)$", str(pin.get("media_id") or ""))
-                if m and bank_floor <= int(m.group(1)) <= page_count:
-                    targets.add(int(m.group(1)))
+        targets = set(range(bank_floor, page_count + 1))
 
         back_total = 0
         for page_num in sorted(targets):
             img, boxes = render_and_ocr(engine, cache, book, level_id, page_num)
+            joined_low = " ".join((b.get("text") or "") for b in boxes).lower()
+            if any(w in joined_low for w in _SKIP_BACK_PAGE_WORDS):
+                continue
             H, W = img.shape[:2]
             back = {}
-            for jump in find_jump_pins(boxes, offset, page_num, page_count, exact):
+            for jump in find_jump_pins(boxes, offset, page_num, page_count, exact,
+                                       allow_range=True):
                 m = re.match(r"^p_(\d+)$", str(jump["media_id"]))
                 if not m or int(m.group(1)) not in lesson_pages:
                     continue

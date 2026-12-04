@@ -129,8 +129,8 @@ button.active,
 #topbar .seg, #split-head .seg { padding: 0; }
 #topbar button.icon-btn, #split-head button.icon-btn { width: 28px; padding: 0; }
 #topbar button svg, #split-head button svg { display: block; flex-shrink: 0; }
-#level-select { max-width: 175px; min-width: 145px; }
-#unit-select { flex: 1 1 135px; max-width: 205px; min-width: 96px; }
+#level-select { max-width: 165px; min-width: 125px; }
+#unit-select { flex: 1 1 130px; max-width: 195px; min-width: 90px; }
 
 /* Gate 14H: every control cluster is ONE capsule — a single outer border, a
    single background, and hairline dividers between the inner buttons. */
@@ -212,7 +212,7 @@ button.active,
   width: 1px;
   height: 18px;
   background: #2d3748;
-  margin: 0 4px;
+  margin: 0 2px;
 }
 .tb-right {
   display: inline-flex;
@@ -669,17 +669,18 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 .ak-empty { color: var(--fg-dim); font-size: 13px; }
 .empty { color: var(--fg-dim); font-size: 13px; padding: 6px 2px; }
 
+.keys-sub { font-size: 12px; margin: -2px 0 8px; }
+
 /* -------------------------------------------------------------- audio bar */
-/* Gate 14-Fix (v1.3.1): the player lives inside the side panel and is a strict
-   three-row column — header, native <audio>, speed/seek row.  The native player
-   is forced to the full width of the panel, so its controls can never run past
-   the right edge. */
+/* Gate 14-Fix / 16B: the player lives inside the side panel and fits all 6
+   speed/seek buttons on ONE row inside 360px.  Minimizing collapses it to a
+   compact 36px bar rather than disappearing. */
 #audio-bar {
   display: flex;
   flex-direction: column;
   width: 100%;
   box-sizing: border-box;
-  padding: 12px;
+  padding: 10px 12px;
   gap: 6px;
   flex: 0 0 auto;
   background: var(--bg-3);
@@ -688,8 +689,19 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 }
 #audio-bar.hidden { display: none !important; }
 #sidebar.collapsed #audio-bar { display: none !important; }
-#ab-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; }
-#audio-bar #ab-title { flex: 1 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+#audio-bar.minimized {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  justify-content: center;
+  gap: 0;
+}
+#audio-bar.minimized #ab-audio,
+#audio-bar.minimized #ab-speeds { display: none !important; }
+#ab-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; }
+#audio-bar #ab-title { flex: 1 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: 12.5px; }
+#ab-mini-play { display: none; width: 24px; height: 24px; padding: 0; font-size: 11px; flex: 0 0 auto; }
+#audio-bar.minimized #ab-mini-play { display: inline-flex; align-items: center; justify-content: center; }
 #audio-bar audio {
   display: block;
   width: 100%;
@@ -700,16 +712,24 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 }
 #ab-speeds {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
-  justify-content: center;
+  justify-content: space-between;
   width: 100%;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 .ab-controls { display: flex; align-items: center; gap: 4px; }
-.ab-controls button { height: 26px; padding: 0 8px; flex: 0 0 auto; }
-#audio-close { flex: 0 0 auto; margin: 0; }
+.ab-controls button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+  padding: 3px 6px;
+  font-size: 11px;
+  line-height: 1;
+}
+#audio-minimize,
+#audio-close { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; font-size: 12px; margin: 0; }
 
 /* ------------------------------------------------------------- pin hint */
 #pin-hint {
@@ -721,46 +741,6 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
   padding: 7px 14px; border-radius: 9px;
   font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.5);
 }
-
-/* ------------------------------------------------------------ edge tabs */
-.edge-tab {
-  position: fixed;
-  z-index: 40;
-  background: #1e293b;
-  border: 1px solid rgba(59, 130, 246, 0.75);
-  color: #f8fafc;
-  cursor: pointer;
-  border-radius: 8px;
-  padding: 7px 8px;
-  font-size: 12px;
-  line-height: 1;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.65);
-}
-.edge-tab:hover {
-  border-color: #93c5fd;
-  color: #fff;
-  background: var(--accent-2);
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.75);
-}
-.edge-tab svg { display: block; pointer-events: none; }
-/* Keep the tabs clear of scrollbars and never colliding with each other. */
-.edge-right {
-  top: calc(var(--topbar-h) + 8px);
-  right: 12px;
-  transform: none;
-  border-right: 0;
-  border-top-right-radius: 0; border-bottom-right-radius: 0;
-  padding: 8px 6px;
-}
-.edge-draw {
-  position: absolute;
-  top: 0;
-  right: 18px;
-  padding: 6px 10px;
-  border-top: 0;
-  border-top-left-radius: 0; border-top-right-radius: 0;
-}
-body.sidebar-collapsed .edge-draw { right: 54px; }
 
 /* ----------------------------------------------------------------- modal */
 .modal { position: fixed; inset: 0; z-index: 2000; background: rgba(4,7,12,.82); display: flex; align-items: center; justify-content: center; }
@@ -1247,7 +1227,6 @@ body.sidebar-collapsed .edge-draw { right: 54px; }
     background: rgba(4, 7, 12, .55);
     z-index: 590;
   }
-  body.sidebar-collapsed .edge-draw { right: 52px; }
   #level-select { min-width: 120px; max-width: 150px; }
   #unit-select { min-width: 96px; max-width: 160px; }
 }

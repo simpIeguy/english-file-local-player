@@ -74,6 +74,13 @@
         <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span id="profile-label" class="profile-name">Default</span>
       </button>
+      <button id="sidebar-toggle-btn" class="icon-btn active" title="Toggle side panel (Media &amp; Keys)">
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M15 4v16" stroke="currentColor" stroke-width="1.8"/>
+          <rect x="15.5" y="4.5" width="5" height="15" rx="1" fill="currentColor" opacity="0.35"/>
+        </svg>
+      </button>
       <button id="help-btn" class="icon-btn" title="Keyboard shortcuts (?)">?</button>
       <button id="setup-btn" class="icon-btn" title="Library setup — choose the English File folder (⚙)">⚙</button>
       <button id="fs-btn" class="icon-btn" title="Fullscreen">⛶</button>
@@ -144,7 +151,6 @@
 
         <div id="pin-hint" class="hidden"></div>
         <button id="back-btn" class="back-btn hidden" title="Return to the page you jumped from">↩ Back</button>
-        <button id="draw-edge" class="edge-tab edge-draw hidden" title="Show Drawing Tools"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
 
@@ -178,12 +184,13 @@
            nothing ever spills over the sidebar's right edge. -->
       <footer id="audio-bar" class="hidden">
         <div id="ab-head">
+          <button id="ab-mini-play" class="icon-btn ab-mini-only" title="Play / Pause">▶</button>
           <div id="ab-title" class="muted">No track selected</div>
-          <button id="audio-close" class="icon-btn" title="Collapse the audio player"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button id="audio-minimize" class="icon-btn" title="Minimize audio player">▾</button>
+          <button id="audio-close" class="icon-btn" title="Stop &amp; close audio player">✕</button>
         </div>
         <audio id="ab-audio" controls preload="none"></audio>
         <div id="ab-speeds" class="ab-controls">
-          <span class="muted">Speed</span>
           <button data-rate="0.75">0.75×</button>
           <button data-rate="0.9">0.9×</button>
           <button data-rate="1.0" class="active">1.0×</button>
@@ -194,8 +201,6 @@
       </footer>
     </aside>
   </main>
-
-  <button id="sidebar-edge" class="edge-tab edge-right hidden" title="Show Media &amp; Keys"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 
   <div id="setup-modal" class="modal hidden">
     <div class="modal-box setup-box">

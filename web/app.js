@@ -106,12 +106,13 @@ const el = {
   sidebarBackdrop: $("sidebar-backdrop"),
   sidebarHandle: $("sidebar-handle"),
   sidebarCollapse: $("sidebar-collapse"),
-  sidebarEdge: $("sidebar-edge"),
-  drawEdge: $("draw-edge"),
+  sidebarToggleBtn: $("sidebar-toggle-btn"),
   tabAudio: $("tab-audio"),
   tabVideo: $("tab-video"),
   tabKeys: $("tab-keys"),
   audioBar: $("audio-bar"),
+  abMiniPlay: $("ab-mini-play"),
+  audioMinimize: $("audio-minimize"),
   audioClose: $("audio-close"),
   abTitle: $("ab-title"),
   abAudio: $("ab-audio"),
@@ -223,6 +224,7 @@ let splitAspect = 0;
 let pendingPin = null;      // { media_type, media_id, label }
 let hasTrack = false;
 let audioBarOpen = false;
+let audioMinimized = false;
 let savePageTimer = null;
 let pendingPageSave = false;
 let prevViewBeforeSplit = 1;
@@ -287,11 +289,21 @@ function setPageScale(wrap) {
   }
 }
 
+function setAudioMinimized(min) {
+  audioMinimized = !!min;
+  if (el.audioBar) el.audioBar.classList.toggle("minimized", audioMinimized);
+  if (el.audioMinimize) {
+    el.audioMinimize.textContent = audioMinimized ? "▲" : "▾";
+    el.audioMinimize.title = audioMinimized ? "Expand audio player" : "Minimize audio player";
+  }
+}
+
 function setAudioBar(open) {
   audioBarOpen = !!open;
   el.audioBar.classList.toggle("hidden", !audioBarOpen);
+  if (!audioBarOpen) setAudioMinimized(false);
   // Gate 14-UX: the player now lives at the bottom of the side panel, so a
-  // visible bar always implies an expanded panel (no floating tab any more).
+  // visible bar always implies an expanded panel.
   if (audioBarOpen) setSidebarCollapsed(false);
 }
 
@@ -299,7 +311,7 @@ function setSidebarCollapsed(collapsed) {
   state.sidebarCollapsed = !!collapsed;
   el.sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
   document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-  el.sidebarEdge.classList.toggle("hidden", !state.sidebarCollapsed);
+  if (el.sidebarToggleBtn) el.sidebarToggleBtn.classList.toggle("active", !state.sidebarCollapsed);
   el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
   if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
   saveLocal();
@@ -1271,8 +1283,11 @@ function setupMedia() {
 }
 
 function syncActiveAudioCards() {
-  if (!el.tabAudio) return;
   const playing = !!(el.abAudio && !el.abAudio.paused && hasTrack);
+  if (el.abMiniPlay) {
+    el.abMiniPlay.textContent = playing ? "⏸" : "▶";
+  }
+  if (!el.tabAudio) return;
   for (const card of el.tabAudio.querySelectorAll(".audio-card")) {
     const isThis = !!(activeAudioId && card.dataset.audioId === activeAudioId);
     card.classList.toggle("is-playing", isThis);
@@ -1291,6 +1306,7 @@ function playAudio(audio) {
   el.abAudio.playbackRate = state.audioRate || 1.0;
   el.abAudio.play().catch(() => {});
   hasTrack = true;
+  setAudioMinimized(false);
   setAudioBar(true);
   syncActiveAudioCards();
 }
@@ -1875,6 +1891,11 @@ function renderKeysPanel() {
     el.tabKeys.appendChild(empty);
     return;
   }
+
+  const sub = document.createElement("div");
+  sub.className = "muted keys-sub";
+  sub.textContent = `Unit ${unit.unit_id} · Answer Key (all sections for this unit)`;
+  el.tabKeys.appendChild(sub);
 
   const actions = document.createElement("div");
   actions.className = "keys-actions";
@@ -2978,7 +2999,6 @@ function setDrawVisible(visible) {
 function applyDrawVisibility() {
   el.drawToolbar.classList.toggle("hidden", !state.drawVisible);
   el.drawToggle.classList.toggle("active", state.drawVisible);
-  el.drawEdge.classList.toggle("hidden", state.drawVisible);
   document.body.classList.toggle("draw-hidden", !state.drawVisible);
 }
 
@@ -3040,7 +3060,6 @@ function wireEvents() {
 
   on(el.drawToggle, "click", () => setDrawVisible(!state.drawVisible));
   on(el.drawHide, "click", () => setDrawVisible(false));
-  on(el.drawEdge, "click", () => setDrawVisible(true));
 
   on(el.splitToggle, "click", toggleSplit);
   on(el.fsBtn, "click", toggleFullscreen);
@@ -3160,7 +3179,7 @@ function wireEvents() {
   });
 
   on(el.sidebarCollapse, "click", () => setSidebarCollapsed(true));
-  on(el.sidebarEdge, "click", () => setSidebarCollapsed(false));
+  on(el.sidebarToggleBtn, "click", () => setSidebarCollapsed(!state.sidebarCollapsed));
   on(el.sidebarBackdrop, "click", () => setSidebarCollapsed(true));
 
   on(el.toolModes, "click", (e) => {
@@ -3215,7 +3234,19 @@ function wireEvents() {
   });
   on(el.abBack, "click", () => { el.abAudio.currentTime = Math.max(0, el.abAudio.currentTime - 5); });
   on(el.abFwd, "click", () => { el.abAudio.currentTime = el.abAudio.currentTime + 5; });
-  on(el.audioClose, "click", () => setAudioBar(false));
+  on(el.abMiniPlay, "click", () => {
+    if (!hasTrack || !el.abAudio) return;
+    if (el.abAudio.paused) el.abAudio.play().catch(() => {});
+    else el.abAudio.pause();
+  });
+  on(el.audioMinimize, "click", () => setAudioMinimized(!audioMinimized));
+  on(el.audioClose, "click", () => {
+    if (el.abAudio) el.abAudio.pause();
+    hasTrack = false;
+    activeAudioId = null;
+    syncActiveAudioCards();
+    setAudioBar(false);
+  });
   on(el.abAudio, "play", syncActiveAudioCards);
   on(el.abAudio, "pause", syncActiveAudioCards);
   on(el.abAudio, "ended", syncActiveAudioCards);
@@ -3415,7 +3446,7 @@ async function init() {
   wireEvents();
   el.sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
   document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-  el.sidebarEdge.classList.toggle("hidden", !state.sidebarCollapsed);
+  if (el.sidebarToggleBtn) el.sidebarToggleBtn.classList.toggle("active", !state.sidebarCollapsed);
   el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
   if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
   el.drawToggle.classList.toggle("active", state.drawVisible);
