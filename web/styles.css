@@ -1125,6 +1125,8 @@ body.sidebar-collapsed .edge-draw { right: 54px; }
     transform: translateX(105%);
     pointer-events: none;
   }
+  #sidebar.collapsed .tabs { display: flex; }
+  #sidebar.collapsed .dock-body { display: block; }
   .sidebar-backdrop:not(.hidden) {
     display: block;
     position: fixed;
