@@ -633,11 +633,12 @@ def ensure_default_pins(level_id, profile_id: str = DEFAULT_PROFILE_ID) -> int:
     if not current:
         return 0
     key = _pins_hash_key(level_id, profile_id)
-    if get_meta(key) == current:
-        return 0
-    inserted = seed_default_pins(level_id, profile_id=profile_id, force=True)
-    set_meta(key, current)
-    return inserted
+    with _LOCK:
+        if get_meta(key) == current:
+            return 0
+        inserted = seed_default_pins(level_id, profile_id=profile_id, force=True)
+        set_meta(key, current)
+        return inserted
 
 
 def reset_default_pins(level_id, book, page, path=None,

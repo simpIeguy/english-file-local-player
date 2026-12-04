@@ -55,10 +55,10 @@ except ImportError:  # pragma: no cover - fallback for direct execution
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = PROJECT_ROOT / "web"
-USER_CONFIG_PATH = PROJECT_ROOT / "data" / "user_config.json"
+USER_CONFIG_PATH = DATA_DIR / "user_config.json"
 
 _override_db = os.environ.get("EF_STATE_DB")
-STATE_DB_PATH = Path(_override_db) if _override_db else (PROJECT_ROOT / "data" / "user_state.db")
+STATE_DB_PATH = Path(_override_db) if _override_db else (DATA_DIR / "user_state.db")
 
 MEDIA_TYPES = {"mp3": "audio/mpeg", "mp4": "video/mp4"}
 BOOK_KEYS = ("sb", "wb", "tg")
@@ -179,6 +179,7 @@ _index_state = {
     "level": "",
     "message": "",
     "last_error": None,
+    "epoch": 1,
 }
 
 
@@ -305,7 +306,19 @@ def _jump_back_map(level_id: str, book: str = "sb") -> dict:
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
-app = FastAPI(title="English File Local Player", version="1.1")
+app = FastAPI(title="English File Local Player", version="1.2.0")
+
+
+@app.middleware("http")
+async def _no_stale_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "no-cache, must-revalidate")
+    elif path.startswith("/api/") and "/books/" not in path and not path.startswith("/api/media/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 
 if WEB_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
@@ -836,6 +849,7 @@ def setup_status(request: Request) -> dict:
         indexing = bool(_index_state["indexing"])
         last_error = _index_state["last_error"]
         progress = _progress_payload()
+        library_epoch = int(_index_state.get("epoch", 1))
     lan_mode = is_lan_mode()
     return {
         "source_root": str(root) if root is not None else None,
@@ -844,6 +858,7 @@ def setup_status(request: Request) -> dict:
         "indexing": indexing,
         "progress": progress,
         "last_error": last_error,
+        "library_epoch": library_epoch,
         # Gate 14A: LAN-mode awareness for the UI.
         "lan_mode": lan_mode,
         "is_local_client": is_local_client(request),
@@ -906,7 +921,7 @@ _PS_BROWSE_SCRIPT = (
 )
 
 
-def _run_picker(argv) -> tuple[bool, str | None, bool]:
+def _run_picker(argv, hide_console: bool = False) -> tuple[bool, str | None, bool]:
     """Run a folder-picker command and return ``(ok, chosen_path, timed_out)``.
 
     ``ok`` is True when the helper ran to completion (even if the user
@@ -916,6 +931,9 @@ def _run_picker(argv) -> tuple[bool, str | None, bool]:
     outlived ``timeout`` seconds; the child is then killed so it can never hang
     the request thread.
     """
+    kwargs = {}
+    if hide_console and sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         proc = subprocess.run(
             argv,
@@ -925,6 +943,7 @@ def _run_picker(argv) -> tuple[bool, str | None, bool]:
             # Gate 7/8: force UTF-8 in the child so a Cyrillic folder path is not
             # mangled by a cp1251 system locale.
             env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
+            **kwargs,
         )
     except subprocess.TimeoutExpired:
         # ``subprocess.run`` kills the child and reaps it before raising, so the
@@ -964,7 +983,8 @@ def setup_browse(request: Request) -> dict:
 
     if sys.platform == "win32":
         ok, chosen, timed_out = _run_picker(
-            ["powershell", "-NoProfile", "-STA", "-Command", _PS_BROWSE_SCRIPT]
+            ["powershell", "-NoProfile", "-STA", "-Command", _PS_BROWSE_SCRIPT],
+            hide_console=True,
         )
         if timed_out:
             return {"path": None, "supported": True, "error": "timeout"}
@@ -1013,7 +1033,9 @@ def _run_index(root: Path) -> None:
             pdf_renderer.clear_cache()
         except Exception:  # noqa: BLE001 - best effort
             pass
+        _LEVEL_NAME_CACHE.clear()
         with _index_lock:
+            _index_state["epoch"] = int(_index_state.get("epoch", 1)) + 1
             _index_state["indexing"] = False
 
 
