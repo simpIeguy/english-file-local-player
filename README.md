@@ -1,7 +1,7 @@
 # English File · Local Player
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20%7C%20macOS%20%7C%20Linux-blue)
-![Release](https://img.shields.io/badge/Release-v1.3.0-brightgreen)
+![Release](https://img.shields.io/badge/Release-v1.3.1-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Offline](https://img.shields.io/badge/100%25-Offline-informational)
 
@@ -10,13 +10,15 @@ An independent **100% offline Classroom Presentation Tool & local web player** f
 
 ---
 
-## Что нового в v1.3.0 / What's New in v1.3.0
+## Что нового в v1.3.1 / What's New in v1.3.1
 
+- **Headless NAS / Docker & Web Folder Picker:** удалённая настройка библиотеки с другого ПК через 6-значный **Admin PIN** (печатается в консоли/логах LAN-сервера или задаётся через `EF_ADMIN_PIN`; `EF_ALLOW_REMOTE_SETUP=1` открывает настройку без PIN) и встроенный серверный выбор папок (`Browse Server Folders…`) / *Remote library setup via 6-digit Admin PIN and built-in Web Folder Picker for headless servers without GUI.*
+- **Фикс авто-открытия браузера в Windows Portable (`Start_EF_Player.bat`) & `Check for updates`:** исправлена ошибка кавычек при запуске браузера, добавлены ссылка на GitHub и ручная проверка обновлений по кнопке (100% оффлайн по умолчанию) / *Fixed Windows launcher browser auto-open, added GitHub link and on-demand update check.*
 - **LAN Classroom & Teacher Lock (`Start_LAN_Server.bat` / `--lan`):** совместный доступ для студентов по Wi-Fi на ноутбуках, планшетах и смартфонах с адаптивным выдвижным сайдбаром и режимом скрытия ответов (`Teacher Lock`) / *Classroom LAN sharing with responsive mobile/tablet layout and optional Teacher Lock.*
 - **Multi-Profile & Global Bookmarks (`★ Saved`):** отдельные профили (в т.ч. с кириллицей) и единый список закладок с комментариями, поиском и фильтром по уровням / *Isolated user profiles and searchable global bookmarks.*
 - **Jump-Pins & Grammar Bank Answers:** кликабельные переходы `[↪ p.XXX]` между уроками и Grammar/Vocabulary Bank, кнопка возврата `↩ Back` и встроенные ключи Grammar Bank / *Clickable cross-reference jump pins and folded Grammar Bank keys.*
 - **Pre-pinned Audio & Video across all 8 levels + Zero-config calibration:** все 8 уровней (SB, WB и TG) предкалиброваны из коробки (`src/default_offsets.json`, `src/default_pins.json`) / *All 8 levels pre-pinned and pre-calibrated out of the box.*
-- **Cross-platform macOS & Linux support:** лёгкая сборка `EF_Local_Player_v1.3_Mac_Linux.zip` с авто-лаунчером `setup_and_run.sh` (включая `--lan`).
+- **Cross-platform macOS & Linux support:** лёгкая сборка `EF_Local_Player_v1.3.1_Mac_Linux.zip` с авто-лаунчером `setup_and_run.sh` (включая `--lan`).
 
 ---
 
@@ -24,7 +26,7 @@ An independent **100% offline Classroom Presentation Tool & local web player** f
 
 > **Лёгкая сборка (без встроенного Python):** нужен установленный **Python 3.11+**.
 >
-> 1. Скачайте **`EF_Local_Player_v1.3_Mac_Linux.zip`** из **[Releases](../../releases/latest)**.
+> 1. Скачайте **`EF_Local_Player_v1.3.1_Mac_Linux.zip`** из **[Releases](../../releases/latest)**.
 > 2. Распакуйте архив и откройте терминал в этой папке.
 > 3. Выполните **`sh setup_and_run.sh`** — скрипт сам создаст `.venv`, установит зависимости и откроет браузер.
 >
@@ -34,13 +36,13 @@ An independent **100% offline Classroom Presentation Tool & local web player** f
 
 > **Для репетиторов и студентов:** вам не нужно устанавливать Python или настраивать окружение.
 >
-> 1. Перейдите в **[Releases](../../releases/latest)** и скачайте **`EF_Local_Player_v1.3_Win64_Portable.zip`**.
+> 1. Перейдите в **[Releases](../../releases/latest)** и скачайте **`EF_Local_Player_v1.3.1_Win64_Portable.zip`**.
 > 2. Распакуйте архив в любую папку и запустите **`Start_EF_Player.bat`**.
 > 3. При первом запуске откроется окно **⚙ Library Setup** — нажмите **`Browse…`**, укажите корневую папку с вашими локальными файлами *English File 5th Edition* (поддерживается любое количество уровней от 1 до 8) и нажмите **`Scan & Index Library`**.
 
 ## Quick Start (Windows Portable — No Python Required)
 
-> 1. Go to **[Releases](../../releases/latest)** and download **`EF_Local_Player_v1.3_Win64_Portable.zip`**.
+> 1. Go to **[Releases](../../releases/latest)** and download **`EF_Local_Player_v1.3.1_Win64_Portable.zip`**.
 > 2. Extract the archive to any folder and run **`Start_EF_Player.bat`**.
 > 3. On first run, open **⚙ Library Setup** → **`Browse…`**, select the root folder containing your local *English File 5th Edition* level folders (any subset of levels 1–8 is supported), and click **`Scan & Index Library`**.
 
@@ -119,8 +121,8 @@ python -m uvicorn src.server:app --host 127.0.0.1 --port 8765
 
 Готовые архивы сохраняются в `dist/`:
 
-- `EF_Local_Player_v1.3_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
-- `EF_Local_Player_v1.3_Mac_Linux.zip` — лёгкая сборка только с исходниками для macOS / Linux (без `runtime/`, требует Python 3.11+).
+- `EF_Local_Player_v1.3.1_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
+- `EF_Local_Player_v1.3.1_Mac_Linux.zip` — лёгкая сборка только с исходниками для macOS / Linux (без `runtime/`, требует Python 3.11+).
 
 ---
 

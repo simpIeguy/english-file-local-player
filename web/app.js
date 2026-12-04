@@ -9,7 +9,7 @@
  */
 
 import { PageAnnotations, TextBoxLayer } from "./overlay.js";
-import { apiFetch, setApiProfile } from "./api.js";
+import { apiFetch, getAdminToken, setAdminToken, setApiProfile } from "./api.js";
 
 const BASE_SCALE = { 1: 2.0, 2: 1.5 }; // fixed raster resolution at 100%
 const HI_RES_SCALE = 2.8;              // swapped in when zoomed past 180% (bug 7)
@@ -62,6 +62,15 @@ const el = {
   setupClose: $("setup-close"),
   setupPath: $("setup-path"),
   setupBrowse: $("setup-browse"),
+  setupBrowseServer: $("setup-browse-server"),
+  setupDirPicker: $("setup-dir-picker"),
+  dirUp: $("dir-up"),
+  dirCurrent: $("dir-current"),
+  dirLevelsBadge: $("dir-levels-badge"),
+  dirClose: $("dir-close"),
+  dirList: $("dir-list"),
+  setupCheckUpdate: $("setup-check-update"),
+  setupUpdateStatus: $("setup-update-status"),
   setupError: $("setup-error"),
   setupScan: $("setup-scan"),
   setupCancel: $("setup-cancel"),
@@ -138,6 +147,17 @@ const el = {
   profilesLan: $("profiles-lan"),
   profileNameInput: $("profile-name"),
   profileCreateBtn: $("profile-create-btn"),
+  profilesAdminRow: $("profiles-admin-row"),
+  profilesAdminPin: $("profiles-admin-pin"),
+  profilesAdminUnlock: $("profiles-admin-unlock"),
+  profilesAdminErr: $("profiles-admin-err"),
+  profilesCheckUpdate: $("profiles-check-update"),
+  profilesUpdateStatus: $("profiles-update-status"),
+  nasUnlockModal: $("nas-unlock-modal"),
+  nasClose: $("nas-close"),
+  nasPinInput: $("nas-pin-input"),
+  nasPinUnlock: $("nas-pin-unlock"),
+  nasPinError: $("nas-pin-error"),
 };
 
 const state = {
@@ -2158,10 +2178,16 @@ function syncSplitAutoButton() {
 
 /* ----------------------------------------------------------- library setup */
 let setupPollTimer = null;
+let dirPickerParent = null;
+
+function showInlineError(node, msg) {
+  if (!node) return;
+  node.textContent = msg || "";
+  node.classList.toggle("hidden", !msg);
+}
 
 function showSetupError(msg) {
-  el.setupError.textContent = msg || "";
-  el.setupError.classList.toggle("hidden", !msg);
+  showInlineError(el.setupError, msg);
 }
 
 async function fetchSetupStatus() {
@@ -2178,6 +2204,7 @@ async function openSetup(prefillRoot) {
   showSetupError("");
   el.setupProgress.classList.add("hidden");
   el.setupBarFill.style.width = "0%";
+  if (el.setupDirPicker) el.setupDirPicker.classList.add("hidden");
   if (typeof prefillRoot === "string") {
     el.setupPath.value = prefillRoot;
   } else if (!el.setupPath.value) {
@@ -2190,7 +2217,7 @@ async function openSetup(prefillRoot) {
     if (st.library_epoch) libraryEpoch = st.library_epoch;
     if (el.setupTeacherLock) el.setupTeacherLock.checked = !!st.teacher_lock;
   }
-  syncTeacherLockVisibility(st || state.setupInfo);
+  applySetupVisibility();
   el.setupModal.classList.remove("hidden");
   if (st && st.indexing) {
     el.setupScan.disabled = true;
@@ -2234,6 +2261,87 @@ function closeSetup() {
   }
 }
 
+function closeDirPicker() {
+  if (el.setupDirPicker) el.setupDirPicker.classList.add("hidden");
+}
+
+async function loadServerDirs(path) {
+  if (!el.dirList) return;
+  showSetupError("");
+  el.dirList.innerHTML = '<div class="dir-empty">Loading…</div>';
+  try {
+    const res = await apiFetch("/api/setup/list_dirs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: String(path || "") }),
+    });
+    if (!res.ok) {
+      if (path) {
+        await loadServerDirs("");
+        return;
+      }
+      let detail = `HTTP ${res.status}`;
+      try { const j = await res.json(); if (j && j.detail) detail = j.detail; } catch (e) { /* ignore */ }
+      el.dirList.innerHTML = "";
+      showSetupError("Could not list server folders: " + detail);
+      return;
+    }
+    const data = await res.json();
+    dirPickerParent = data.parent === undefined ? null : data.parent;
+    if (el.dirUp) el.dirUp.disabled = !!(data.is_root || dirPickerParent === null);
+    if (el.dirCurrent) {
+      el.dirCurrent.textContent = data.path || (data.is_root ? "Roots / Drives" : "/");
+      el.dirCurrent.title = data.path || "";
+    }
+    if (el.dirLevelsBadge) {
+      el.dirLevelsBadge.classList.toggle("hidden", !data.has_levels);
+    }
+    el.dirList.innerHTML = "";
+    const dirs = Array.isArray(data.dirs) ? data.dirs : [];
+    if (!dirs.length) {
+      const empty = document.createElement("div");
+      empty.className = "dir-empty";
+      empty.textContent = data.has_levels
+        ? "English File level folders detected here — click Scan & Index Library."
+        : "No subfolders found.";
+      el.dirList.appendChild(empty);
+      return;
+    }
+    for (const d of dirs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dir-row";
+      const icon = document.createElement("span");
+      icon.textContent = "📁";
+      const name = document.createElement("span");
+      name.className = "dir-row-name";
+      name.textContent = d.name;
+      btn.appendChild(icon);
+      btn.appendChild(name);
+      if (d.has_levels) {
+        const badge = document.createElement("span");
+        badge.className = "dir-badge";
+        badge.textContent = "EF 01..08";
+        btn.appendChild(badge);
+      }
+      on(btn, "click", () => {
+        el.setupPath.value = d.path;
+        loadServerDirs(d.path);
+      });
+      el.dirList.appendChild(btn);
+    }
+  } catch (e) {
+    el.dirList.innerHTML = "";
+    showSetupError("Could not list server folders: " + e.message);
+  }
+}
+
+async function openDirPicker(initialPath) {
+  if (!el.setupDirPicker) return;
+  el.setupDirPicker.classList.remove("hidden");
+  await loadServerDirs(initialPath || "");
+}
+
 async function setupBrowse() {
   showSetupError("");
   el.setupBrowse.disabled = true;
@@ -2251,7 +2359,7 @@ async function setupBrowse() {
     } else if (data && data.error === "timeout") {
       showSetupError("The folder picker timed out. Please try again, or paste the folder path manually.");
     } else if (data && !data.supported) {
-      showSetupError("The native folder picker is unavailable in this environment — paste the folder path manually.");
+      await openDirPicker(el.setupPath.value.trim());
     }
   } catch (e) {
     showSetupError("Could not open the folder picker: " + e.message);
@@ -2259,6 +2367,114 @@ async function setupBrowse() {
     // Gate 12: the button ALWAYS returns to a usable state.
     el.setupBrowse.disabled = false;
     el.setupBrowse.textContent = "Browse…";
+  }
+}
+
+async function unlockAdminPin(pin) {
+  try {
+    const res = await apiFetch("/api/setup/admin/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: String(pin || "").trim() }),
+    });
+    if (!res.ok) {
+      let detail = `Invalid Admin PIN (HTTP ${res.status})`;
+      try { const j = await res.json(); if (j && j.detail) detail = j.detail; } catch (e) { /* ignore */ }
+      return { ok: false, detail };
+    }
+    const data = await res.json();
+    if (data && data.token) {
+      setAdminToken(data.token);
+    }
+    const st = await fetchSetupStatus();
+    if (st) state.setupInfo = st;
+    applySetupVisibility();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, detail: e.message };
+  }
+}
+
+function openNasUnlock() {
+  if (!el.nasUnlockModal) return;
+  showInlineError(el.nasPinError, "");
+  if (el.nasPinInput) el.nasPinInput.value = "";
+  el.nasUnlockModal.classList.remove("hidden");
+  try { if (el.nasPinInput) el.nasPinInput.focus(); } catch (e) { /* ignore */ }
+}
+
+function closeNasUnlock() {
+  if (el.nasUnlockModal) el.nasUnlockModal.classList.add("hidden");
+}
+
+async function submitNasUnlock() {
+  const pin = (el.nasPinInput ? el.nasPinInput.value : "").trim();
+  if (!pin) { showInlineError(el.nasPinError, "Please enter the 6-digit Admin PIN."); return; }
+  if (el.nasPinUnlock) el.nasPinUnlock.disabled = true;
+  try {
+    const res = await unlockAdminPin(pin);
+    if (!res.ok) {
+      showInlineError(el.nasPinError, res.detail || "Invalid Admin PIN");
+      return;
+    }
+    closeNasUnlock();
+    await openSetup("");
+    await openDirPicker("");
+  } finally {
+    if (el.nasPinUnlock) el.nasPinUnlock.disabled = false;
+  }
+}
+
+async function submitProfilesAdminUnlock() {
+  const pin = (el.profilesAdminPin ? el.profilesAdminPin.value : "").trim();
+  if (!pin) { showInlineError(el.profilesAdminErr, "Enter Admin PIN."); return; }
+  if (el.profilesAdminUnlock) el.profilesAdminUnlock.disabled = true;
+  try {
+    const res = await unlockAdminPin(pin);
+    if (!res.ok) {
+      showInlineError(el.profilesAdminErr, res.detail || "Invalid Admin PIN");
+      return;
+    }
+    if (el.profilesAdminPin) el.profilesAdminPin.value = "";
+    showInlineError(el.profilesAdminErr, "");
+    status("Admin unlocked — Library Setup (⚙) is now available.");
+  } finally {
+    if (el.profilesAdminUnlock) el.profilesAdminUnlock.disabled = false;
+  }
+}
+
+async function checkForUpdates(btnEl, statusEl) {
+  if (!statusEl) return;
+  if (btnEl) btnEl.disabled = true;
+  statusEl.className = "update-status";
+  statusEl.textContent = "Checking…";
+  try {
+    const res = await apiFetch("/api/setup/check_update");
+    const data = res.ok ? await res.json() : null;
+    if (!data) {
+      statusEl.textContent = "Offline / cannot reach GitHub";
+      return;
+    }
+    statusEl.textContent = "";
+    if (data.status === "update_available") {
+      statusEl.className = "update-status is-new";
+      statusEl.appendChild(document.createTextNode(data.message + " "));
+      const a = document.createElement("a");
+      a.href = data.html_url || "https://github.com/simpIeguy/english-file-local-player/releases";
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = "Download";
+      statusEl.appendChild(a);
+    } else if (data.status === "up_to_date") {
+      statusEl.className = "update-status is-ok";
+      statusEl.textContent = data.message || "Up to date";
+    } else {
+      statusEl.textContent = data.message || "Offline / cannot reach GitHub";
+    }
+  } catch (e) {
+    statusEl.textContent = "Offline / cannot reach GitHub";
+  } finally {
+    if (btnEl) btnEl.disabled = false;
   }
 }
 
@@ -2587,6 +2803,9 @@ function updateProfileButton() {
 }
 
 function openProfiles() {
+  showInlineError(el.profilesAdminErr, "");
+  if (el.profilesAdminPin) el.profilesAdminPin.value = "";
+  applySetupVisibility();
   el.profilesModal.classList.remove("hidden");
   loadProfiles();
 }
@@ -2707,18 +2926,42 @@ async function switchProfile(profileId, name) {
   status(`Profile: ${state.profileName}`);
 }
 
+function syncAppMeta(st) {
+  if (!st) return;
+  if (st.version) {
+    for (const node of document.querySelectorAll(".app-ver")) {
+      node.textContent = "v" + st.version;
+    }
+  }
+  if (st.github_repo) {
+    const href = "https://github.com/" + st.github_repo;
+    for (const node of document.querySelectorAll(".app-gh")) {
+      node.href = href;
+    }
+  }
+}
+
 function syncTeacherLockVisibility(st) {
   const isLan = !!(st && st.lan_mode === true);
+  const isAdmin = !!(st && (st.is_admin === true || st.is_local_client !== false));
   if (el.setupTeacherLockRow) {
-    el.setupTeacherLockRow.classList.toggle("hidden", !isLan);
+    el.setupTeacherLockRow.classList.toggle("hidden", !(isLan && isAdmin));
   }
 }
 
 function applySetupVisibility() {
   const st = state.setupInfo;
-  const hide = !!(st && st.is_local_client === false);
-  if (el.setupBtn) el.setupBtn.classList.toggle("hidden", hide);
+  const isAdmin = !!(st && (st.is_admin === true || st.is_local_client !== false));
+  const isRemote = !!(st && st.is_local_client === false);
+  const isLan = !!(st && st.lan_mode === true);
+  if (el.setupBtn) el.setupBtn.classList.toggle("hidden", !isAdmin);
+  if (el.setupBrowse) el.setupBrowse.classList.toggle("hidden", isRemote);
+  if (el.setupBrowseServer) el.setupBrowseServer.classList.toggle("hidden", !isRemote);
+  if (el.profilesAdminRow) {
+    el.profilesAdminRow.classList.toggle("hidden", !(isLan && !isAdmin));
+  }
   syncTeacherLockVisibility(st);
+  syncAppMeta(st);
 }
 
 /* Gate 14B: when the server stripped the answer keys for a remote student,
@@ -2894,6 +3137,20 @@ function wireEvents() {
   on(el.setupClose, "click", closeSetup);
   on(el.setupCancel, "click", closeSetup);
   on(el.setupBrowse, "click", setupBrowse);
+  on(el.setupBrowseServer, "click", () => {
+    if (el.setupDirPicker && !el.setupDirPicker.classList.contains("hidden")) {
+      closeDirPicker();
+    } else {
+      openDirPicker(el.setupPath.value.trim());
+    }
+  });
+  on(el.dirUp, "click", () => {
+    if (dirPickerParent === null) return;
+    if (dirPickerParent) el.setupPath.value = dirPickerParent;
+    loadServerDirs(dirPickerParent);
+  });
+  on(el.dirClose, "click", closeDirPicker);
+  on(el.setupCheckUpdate, "click", () => checkForUpdates(el.setupCheckUpdate, el.setupUpdateStatus));
   on(el.setupScan, "click", setupScan);
   on(el.setupTeacherLock, "change", toggleTeacherLock);
   on(el.setupPath, "keydown", (e) => { if (e.key === "Enter") setupScan(); });
@@ -2927,6 +3184,20 @@ function wireEvents() {
   on(el.profileCreateBtn, "click", createProfileFromUI);
   on(el.profileNameInput, "keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); createProfileFromUI(); }
+  });
+  on(el.profilesAdminUnlock, "click", submitProfilesAdminUnlock);
+  on(el.profilesAdminPin, "keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitProfilesAdminUnlock(); }
+  });
+  on(el.profilesCheckUpdate, "click", () => checkForUpdates(el.profilesCheckUpdate, el.profilesUpdateStatus));
+
+  on(el.nasClose, "click", closeNasUnlock);
+  on(el.nasUnlockModal, "click", (e) => {
+    if (e.target === el.nasUnlockModal) closeNasUnlock();
+  });
+  on(el.nasPinUnlock, "click", submitNasUnlock);
+  on(el.nasPinInput, "keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitNasUnlock(); }
   });
 
   on(el.sidebarCollapse, "click", () => setSidebarCollapsed(true));
@@ -3107,6 +3378,7 @@ function onKeyDown(e) {
   // Escape has a strict priority order (see Gate 4B addendum).
   if (e.key === "Escape" || e.code === "Escape") {
     if (el.helpModal && !el.helpModal.classList.contains("hidden")) { el.helpModal.classList.add("hidden"); return; }
+    if (el.nasUnlockModal && !el.nasUnlockModal.classList.contains("hidden")) { closeNasUnlock(); return; }
     if (!el.setupModal.classList.contains("hidden")) { closeSetup(); return; }
     if (!el.videoModal.classList.contains("hidden")) { closeVideo(); return; }
     if (!el.bookmarkModal.classList.contains("hidden")) { closeBookmarkModal(); return; }
@@ -3131,6 +3403,7 @@ function onKeyDown(e) {
   if (e.code === "Space" && !e.ctrlKey && !e.altKey && !e.metaKey && hasTrack &&
       el.videoModal.classList.contains("hidden") && el.setupModal.classList.contains("hidden") &&
       el.bookmarkModal.classList.contains("hidden") && el.profilesModal.classList.contains("hidden") &&
+      (!el.nasUnlockModal || el.nasUnlockModal.classList.contains("hidden")) &&
       (!el.helpModal || el.helpModal.classList.contains("hidden"))) {
     if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
     e.preventDefault();
@@ -3204,16 +3477,25 @@ async function init() {
 
   await reconcileActiveProfile();
 
-  // Gate 6: first-run / empty library -> open the Library Setup dialog (host only).
+  // Gate 6/16: first-run / empty library -> open Library Setup (or NAS Admin PIN prompt).
   const setup = await fetchSetupStatus();
+  if (getAdminToken() && setup && !setup.is_admin) {
+    setAdminToken("");
+  }
   state.setupInfo = setup;
   if (setup && setup.library_epoch) libraryEpoch = setup.library_epoch;
   applySetupVisibility();
   if (setup && (!setup.source_valid || setup.manifest_count === 0 || setup.indexing)) {
-    if (setup.is_local_client !== false) {
+    if (setup.is_admin) {
       await openSetup(setup.source_root || "");
+      if (setup.is_local_client === false && !setup.source_valid && !setup.indexing) {
+        await openDirPicker("");
+      }
     } else {
       status("The library is not configured on the host computer yet.");
+      if (setup.lan_mode && !setup.source_valid && setup.manifest_count === 0 && !setup.indexing) {
+        openNasUnlock();
+      }
     }
   }
 

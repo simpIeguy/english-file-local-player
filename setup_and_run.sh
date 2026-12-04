@@ -59,9 +59,11 @@ fi
 # shellcheck disable=SC1091
 . ".venv/bin/activate"
 
-# --- 3. Install the dependencies ---------------------------------------------
-echo "Installing dependencies ..."
-pip install -r requirements.txt
+# --- 3. Install the dependencies (skip when already present so offline runs work) ---
+if ! python3 -c "import fastapi, uvicorn, pymupdf" >/dev/null 2>&1; then
+  echo "Installing dependencies ..."
+  pip install -r requirements.txt
+fi
 
 # --- 4. Start the server in the background -----------------------------------
 echo
@@ -80,7 +82,7 @@ for ip in sorted(addrs):
         print("  http://%s:8765" % ip)
 PY
   echo "Local (this computer): ${URL}"
-  echo "Library setup stays available only on this computer."
+  echo "Remote Library Setup: use the Admin PIN printed below by the server."
 else
   echo "Starting English File Local Player at ${URL}"
 fi

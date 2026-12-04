@@ -211,7 +211,17 @@
       <div class="setup-row">
         <input id="setup-path" type="text" spellcheck="false"
                placeholder="E:\path\to\English File 5th Edition">
-        <button id="setup-browse">Browse…</button>
+        <button id="setup-browse" type="button">Browse…</button>
+        <button id="setup-browse-server" type="button" class="hidden">Browse Server Folders…</button>
+      </div>
+      <div id="setup-dir-picker" class="dir-picker hidden">
+        <div class="dir-head">
+          <button id="dir-up" type="button" title="Parent folder">↑ Up</button>
+          <span id="dir-current" class="dir-current" title="">/</span>
+          <span id="dir-levels-badge" class="dir-badge hidden">✓ EF 01..08</span>
+          <button id="dir-close" type="button" title="Close folder list">✕</button>
+        </div>
+        <div id="dir-list" class="dir-list"></div>
       </div>
       <div id="setup-error" class="setup-error hidden"></div>
       <label id="setup-teacher-lock-row" class="setup-toggle hidden">
@@ -225,6 +235,11 @@
       <div id="setup-progress" class="setup-progress hidden">
         <div class="setup-bar"><div id="setup-bar-fill"></div></div>
         <div id="setup-status" class="muted"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.1</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player" target="_blank" rel="noopener">GitHub</a></span>
+        <button id="setup-check-update" type="button" class="btn-subtle">Check for updates</button>
+        <span id="setup-update-status" class="update-status"></span>
       </div>
     </div>
   </div>
@@ -265,6 +280,42 @@
                placeholder="Name...">
         <button id="profile-create-btn" class="primary">Create</button>
       </div>
+      <div id="profiles-admin-row" class="profiles-admin hidden">
+        <div class="profiles-admin-line">
+          <span class="muted">Server / NAS Admin?</span>
+          <input id="profiles-admin-pin" type="password" inputmode="numeric" maxlength="16"
+                 placeholder="Enter PIN" autocomplete="off">
+          <button id="profiles-admin-unlock" type="button">Unlock</button>
+        </div>
+        <div id="profiles-admin-err" class="setup-error hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.1</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player" target="_blank" rel="noopener">GitHub</a></span>
+        <button id="profiles-check-update" type="button" class="btn-subtle">Check for updates</button>
+        <span id="profiles-update-status" class="update-status"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="nas-unlock-modal" class="modal hidden">
+    <div class="modal-box nas-box">
+      <div class="modal-head">
+        <span>Server Library Setup</span>
+        <button id="nas-close" title="Close">✕</button>
+      </div>
+      <p class="setup-note">
+        This server does not have an English File library configured yet.
+      </p>
+      <p class="setup-note muted">
+        Look at the server console / NAS logs for the 6-digit Admin PIN, or set
+        <code>EF_SOURCE_ROOT</code> env var.
+      </p>
+      <div class="setup-row">
+        <input id="nas-pin-input" type="password" inputmode="numeric" maxlength="16"
+               placeholder="Enter 6-digit Admin PIN" autocomplete="off">
+        <button id="nas-pin-unlock" type="button" class="primary">Unlock</button>
+      </div>
+      <div id="nas-pin-error" class="setup-error hidden"></div>
     </div>
   </div>
 

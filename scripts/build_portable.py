@@ -7,9 +7,9 @@ Run with the project virtual environment::
 It produces::
 
     dist/EF_Local_Player/                          (Windows staging folder)
-    dist/EF_Local_Player_v1.3_Win64_Portable.zip   (ready to ship, Windows)
+    dist/EF_Local_Player_v1.3.1_Win64_Portable.zip (ready to ship, Windows)
     dist/EF_Local_Player_Mac_Linux/                (light staging folder)
-    dist/EF_Local_Player_v1.3_Mac_Linux.zip        (source-only, macOS/Linux)
+    dist/EF_Local_Player_v1.3.1_Mac_Linux.zip      (source-only, macOS/Linux)
 
 The Windows bundle embeds the official CPython 3.14.2 *embeddable* distribution
 plus the project's dependencies installed into ``runtime/Lib/site-packages``, so
@@ -43,6 +43,9 @@ except Exception:  # pragma: no cover
     pass
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+from src.config import APP_VERSION  # noqa: E402
 
 PY_VERSION = "3.14.2"
 EMBED_NAME = f"python-{PY_VERSION}-embed-amd64.zip"
@@ -54,11 +57,11 @@ DIST = PROJECT_ROOT / "dist"
 BUNDLE = DIST / "EF_Local_Player"
 RUNTIME = BUNDLE / "runtime"
 SITE_PACKAGES = RUNTIME / "Lib" / "site-packages"
-ZIP_PATH = DIST / "EF_Local_Player_v1.3_Win64_Portable.zip"
+ZIP_PATH = DIST / f"EF_Local_Player_v{APP_VERSION}_Win64_Portable.zip"
 
 # Gate 11: the light, source-only macOS/Linux archive.
 LIGHT_BUNDLE = DIST / "EF_Local_Player_Mac_Linux"
-LIGHT_ZIP = DIST / "EF_Local_Player_v1.3_Mac_Linux.zip"
+LIGHT_ZIP = DIST / f"EF_Local_Player_v{APP_VERSION}_Mac_Linux.zip"
 
 REQUIREMENTS = PROJECT_ROOT / "requirements.txt"
 
@@ -109,13 +112,13 @@ _PTH = (
     "import site\n"
 )
 
-LAUNCHER = """@echo off
+LAUNCHER = r"""@echo off
 chcp 65001 >nul
 setlocal enableextensions
 cd /d "%~dp0"
 
 rem -- Already running? Then just open the browser and stop. ----------------
-".\\runtime\\python.exe" -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8765/api/setup/status',timeout=2).status==200 else 1)" >nul 2>nul
+".\runtime\python.exe" -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8765/api/setup/status',timeout=2).status==200 else 1)" >nul 2>nul
 if not errorlevel 1 (
   echo English File Local Player is already running. Opening the browser...
   start "" "http://127.0.0.1:8765"
@@ -131,10 +134,10 @@ echo ============================================================
 echo.
 
 rem -- Open the default browser once the server is listening (up to 15 s). --
-start "" /b ".\\runtime\\python.exe" -c "import time,urllib.request,webbrowser; end=time.time()+15; exec('while time.time()<end:\\n try:\\n  if urllib.request.urlopen(\"http://127.0.0.1:8765/api/setup/status\",timeout=1).status==200: break\\n except Exception: time.sleep(0.3)\\nwebbrowser.open(\"http://127.0.0.1:8765\")')"
+start "" /b ".\runtime\python.exe" -c "import time,urllib.request,webbrowser; end=time.time()+15; code='while time.time()<end:\n try:\n  if urllib.request.urlopen(u,timeout=1).status==200: break\n except Exception: time.sleep(0.3)'; exec(code, {'time':time,'urllib':urllib,'end':end,'u':'http://127.0.0.1:8765/api/setup/status'}); webbrowser.open('http://127.0.0.1:8765')"
 
 rem -- Run the server in the foreground; close this window to stop it. -----
-".\\runtime\\python.exe" -m uvicorn src.server:app --host 127.0.0.1 --port 8765 --log-level warning
+".\runtime\python.exe" -m uvicorn src.server:app --host 127.0.0.1 --port 8765 --log-level warning
 
 echo.
 echo Server stopped.

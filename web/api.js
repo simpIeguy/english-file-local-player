@@ -9,6 +9,11 @@
  */
 
 let activeProfileId = "default";
+const ADMIN_TOKEN_KEY = "ef_admin_token_v1";
+let adminToken = "";
+try {
+  adminToken = sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
+} catch (e) { /* ignore */ }
 
 export function setApiProfile(profileId) {
   activeProfileId = String(profileId || "default").trim() || "default";
@@ -18,11 +23,26 @@ export function getApiProfile() {
   return activeProfileId;
 }
 
+export function setAdminToken(token) {
+  adminToken = String(token || "").trim();
+  try {
+    if (adminToken) sessionStorage.setItem(ADMIN_TOKEN_KEY, adminToken);
+    else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch (e) { /* ignore */ }
+}
+
+export function getAdminToken() {
+  return adminToken;
+}
+
 export function apiFetch(url, options = {}) {
   const opts = { ...(options || {}) };
   const headers = new Headers(opts.headers || {});
   if (!headers.has("X-EF-Profile")) {
     headers.set("X-EF-Profile", activeProfileId);
+  }
+  if (adminToken && !headers.has("X-EF-Admin-Token")) {
+    headers.set("X-EF-Admin-Token", adminToken);
   }
   opts.headers = headers;
   return window.fetch(url, opts);

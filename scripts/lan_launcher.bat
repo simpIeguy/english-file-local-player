@@ -59,7 +59,7 @@ echo Starting server on 0.0.0.0:8765 ...
 echo.
 
 rem -- Open the teacher's own browser once the server is listening (up to 15 s).
-start "" /b ".\runtime\python.exe" -c "import time,urllib.request,webbrowser; end=time.time()+15; exec('while time.time()<end:\n try:\n  if urllib.request.urlopen(\"http://127.0.0.1:8765/api/setup/status\",timeout=1).status==200: break\n except Exception: time.sleep(0.3)\nwebbrowser.open(\"http://127.0.0.1:8765\")')"
+start "" /b ".\runtime\python.exe" -c "import time,urllib.request,webbrowser; end=time.time()+15; code='while time.time()<end:\n try:\n  if urllib.request.urlopen(u,timeout=1).status==200: break\n except Exception: time.sleep(0.3)'; exec(code, {'time':time,'urllib':urllib,'end':end,'u':'http://127.0.0.1:8765/api/setup/status'}); webbrowser.open('http://127.0.0.1:8765')"
 
 ".\runtime\python.exe" -m uvicorn src.server:app --host 0.0.0.0 --port 8765 --log-level warning
 

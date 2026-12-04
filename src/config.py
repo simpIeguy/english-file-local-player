@@ -18,8 +18,12 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import secrets
 import socket
 from pathlib import Path
+
+APP_VERSION = "1.3.1"
+GITHUB_REPO = "simpIeguy/english-file-local-player"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -92,6 +96,37 @@ def set_teacher_lock(enabled: bool) -> bool:
     settings["teacher_lock"] = bool(enabled)
     set_app_settings(settings)
     return bool(enabled)
+
+
+def is_remote_setup_allowed() -> bool:
+    """True when ``EF_ALLOW_REMOTE_SETUP`` explicitly allows remote setup without PIN."""
+    raw = os.environ.get("EF_ALLOW_REMOTE_SETUP", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def get_admin_pin() -> str:
+    """Return the Admin PIN (``EF_ADMIN_PIN`` env var, else persisted 6-digit PIN).
+
+    Generates and persists a cryptographically random 6-digit numeric PIN on
+    first call if neither ``EF_ADMIN_PIN`` nor ``app_settings.json["admin_pin"]``
+    is set.
+    """
+    env_pin = os.environ.get("EF_ADMIN_PIN", "").strip()
+    if env_pin:
+        return env_pin
+    settings = get_app_settings()
+    stored = str(settings.get("admin_pin") or "").strip()
+    if stored:
+        return stored
+    pin = "%06d" % secrets.randbelow(1_000_000)
+    settings["admin_pin"] = pin
+    set_app_settings(settings)
+    return pin
+
+
+def ensure_admin_pin() -> str:
+    """Ensure an Admin PIN exists (for LAN / headless NAS startup) and return it."""
+    return get_admin_pin()
 
 
 def set_source_root(path) -> Path:

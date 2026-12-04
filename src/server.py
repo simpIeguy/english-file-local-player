@@ -10,12 +10,17 @@ can escape the strictly read-only source tree.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import json
 import os
+import re
+import secrets
 import socket
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -25,12 +30,17 @@ from pydantic import BaseModel
 
 try:  # works with `python -m uvicorn src.server:app`
     from .config import (
+        APP_VERSION,
         DATA_DIR,
+        GITHUB_REPO,
         MANIFESTS_DIR,
         EF_HOST,
+        ensure_admin_pin,
+        get_admin_pin,
         get_source_root,
         get_teacher_lock,
         is_lan_mode as _config_is_lan_mode,
+        is_remote_setup_allowed,
         lan_urls as _config_lan_urls,
         set_source_root,
         set_teacher_lock,
@@ -39,12 +49,17 @@ try:  # works with `python -m uvicorn src.server:app`
     from . import db, pdf_renderer
 except ImportError:  # pragma: no cover - fallback for direct execution
     from config import (  # type: ignore
+        APP_VERSION,
         DATA_DIR,
+        GITHUB_REPO,
         MANIFESTS_DIR,
         EF_HOST,
+        ensure_admin_pin,
+        get_admin_pin,
         get_source_root,
         get_teacher_lock,
         is_lan_mode as _config_is_lan_mode,
+        is_remote_setup_allowed,
         lan_urls as _config_lan_urls,
         set_source_root,
         set_teacher_lock,
@@ -163,12 +178,34 @@ def get_profile_id(request: Request) -> str:
     return db.ensure_profile(raw)
 
 
-def _require_local(request: Request) -> None:
-    if not is_local_client(request):
+_ADMIN_TOKENS: set[str] = set()
+_ADMIN_TOKENS_LOCK = threading.Lock()
+
+
+def is_admin_client(request: Request) -> bool:
+    """True for local host, ``EF_ALLOW_REMOTE_SETUP=1``, or valid ``X-EF-Admin-Token``."""
+    if is_local_client(request) or is_remote_setup_allowed():
+        return True
+    try:
+        token = (request.headers.get("X-EF-Admin-Token") or "").strip()
+    except Exception:  # pragma: no cover - defensive
+        token = ""
+    if not token:
+        return False
+    with _ADMIN_TOKENS_LOCK:
+        return any(secrets.compare_digest(token, t) for t in _ADMIN_TOKENS)
+
+
+def _require_admin(request: Request) -> None:
+    if not is_admin_client(request):
         raise HTTPException(
             status_code=403,
-            detail="Library setup is allowed only from the host computer",
+            detail="Library setup is allowed only from the host computer or with a valid Admin PIN",
         )
+
+
+def _require_local(request: Request) -> None:
+    _require_admin(request)
 
 # --- background indexing state (Gate 6) ------------------------------------
 _index_lock = threading.RLock()
@@ -306,7 +343,23 @@ def _jump_back_map(level_id: str, book: str = "sb") -> dict:
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
-app = FastAPI(title="English File Local Player", version="1.3.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if is_lan_mode():
+        pin = ensure_admin_pin()
+        print(
+            "Admin PIN (for Library Setup & Teacher Lock from another PC): %s" % pin,
+            flush=True,
+        )
+        if is_remote_setup_allowed():
+            print(
+                "Remote setup allowed without PIN (EF_ALLOW_REMOTE_SETUP=1).",
+                flush=True,
+            )
+    yield
+
+
+app = FastAPI(title="English File Local Player", version=APP_VERSION, lifespan=_lifespan)
 
 
 @app.middleware("http")
@@ -852,6 +905,8 @@ def setup_status(request: Request) -> dict:
         library_epoch = int(_index_state.get("epoch", 1))
     lan_mode = is_lan_mode()
     return {
+        "version": APP_VERSION,
+        "github_repo": GITHUB_REPO,
         "source_root": str(root) if root is not None else None,
         "source_valid": bool(root is not None and root.is_dir()),
         "manifest_count": _manifest_count(),
@@ -862,10 +917,29 @@ def setup_status(request: Request) -> dict:
         # Gate 14A: LAN-mode awareness for the UI.
         "lan_mode": lan_mode,
         "is_local_client": is_local_client(request),
+        "is_admin": is_admin_client(request),
+        "remote_setup_allowed": is_remote_setup_allowed(),
         "lan_urls": lan_urls() if lan_mode else [],
         # Gate 14B: LAN Classroom teacher lock.
         "teacher_lock": get_teacher_lock(),
     }
+
+
+class AdminUnlockBody(BaseModel):
+    pin: str = ""
+
+
+@app.post("/api/setup/admin/unlock")
+def setup_admin_unlock(body: AdminUnlockBody) -> dict:
+    """Exchange the server's 6-digit Admin PIN for an in-memory session token."""
+    entered = (body.pin or "").strip()
+    expected = get_admin_pin()
+    if not entered or not secrets.compare_digest(entered, expected):
+        raise HTTPException(status_code=403, detail="Invalid Admin PIN")
+    token = secrets.token_urlsafe(32)
+    with _ADMIN_TOKENS_LOCK:
+        _ADMIN_TOKENS.add(token)
+    return {"ok": True, "token": token, "is_admin": True}
 
 
 class TeacherLockBody(BaseModel):
@@ -874,8 +948,8 @@ class TeacherLockBody(BaseModel):
 
 @app.post("/api/setup/teacher_lock")
 def setup_teacher_lock(body: TeacherLockBody, request: Request) -> dict:
-    """Toggle the LAN Classroom answer-key lock (host computer only)."""
-    _require_local(request)
+    """Toggle the LAN Classroom answer-key lock (host computer or unlocked admin)."""
+    _require_admin(request)
     value = set_teacher_lock(bool(body.enabled))
     return {"ok": True, "teacher_lock": value}
 
@@ -963,8 +1037,9 @@ def _run_picker(argv, hide_console: bool = False) -> tuple[bool, str | None, boo
 def setup_browse(request: Request) -> dict:
     """Open the OS folder picker in a short-lived subprocess (best effort).
 
-    Gate 14A: students connected over the LAN must NEVER be able to open a
-    dialog on the teacher's computer, so non-local clients get a 403.
+    Gate 14A/16: requires admin access; remote admins receive
+    ``{"supported": false}`` so they use the Web Folder Picker instead of
+    popping a GUI dialog on a headless server.
 
     Declared as a plain synchronous ``def`` on purpose: FastAPI then runs it in
     the threadpool, so the blocking ``subprocess.run`` can NEVER stall the async
@@ -974,7 +1049,9 @@ def setup_browse(request: Request) -> dict:
     has no ``tkinter``, so on Windows fall back to the PowerShell
     ``FolderBrowserDialog``.
     """
-    _require_local(request)
+    _require_admin(request)
+    if not is_local_client(request):
+        return {"path": None, "supported": False}
     ok, chosen, timed_out = _run_picker([sys.executable, "-c", _BROWSE_SCRIPT])
     if timed_out:
         return {"path": None, "supported": True, "error": "timeout"}
@@ -992,6 +1069,167 @@ def setup_browse(request: Request) -> dict:
             return {"path": chosen, "supported": True}
 
     return {"path": None, "supported": False}
+
+
+class ListDirsBody(BaseModel):
+    path: str = ""
+
+
+def _dir_has_levels(path: Path) -> bool:
+    try:
+        return bool(_level_metas(path))
+    except OSError:
+        return False
+
+
+def _list_root_entries() -> list[dict]:
+    items: list[dict] = []
+    if sys.platform == "win32":
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            drive = Path(f"{letter}:\\")
+            try:
+                if drive.is_dir():
+                    items.append({
+                        "name": str(drive),
+                        "path": str(drive),
+                        "has_levels": _dir_has_levels(drive),
+                    })
+            except OSError:
+                continue
+        return items
+    seen: set[str] = set()
+    for p, label in ((Path("/"), "/"), (Path.home(), f"~ ({Path.home()})")):
+        try:
+            resolved = "/" if p == Path("/") else str(p.resolve())
+            if resolved in seen or not p.is_dir():
+                continue
+            seen.add(resolved)
+            items.append({
+                "name": label,
+                "path": resolved,
+                "has_levels": _dir_has_levels(p),
+            })
+        except OSError:
+            continue
+    return items
+
+
+@app.post("/api/setup/list_dirs")
+def setup_list_dirs(body: ListDirsBody, request: Request) -> dict:
+    """List server directories for the built-in Web Folder Picker (admin only)."""
+    _require_admin(request)
+    raw = (body.path or "").strip()
+    if not raw:
+        return {
+            "path": "",
+            "parent": None,
+            "is_root": True,
+            "has_levels": False,
+            "dirs": _list_root_entries(),
+        }
+    target = Path(raw).expanduser()
+    try:
+        is_dir = target.is_dir()
+    except OSError:
+        is_dir = False
+    if not is_dir:
+        raise HTTPException(status_code=400, detail="folder does not exist: %s" % raw)
+    try:
+        resolved = target.resolve()
+    except OSError:
+        resolved = target
+    parent = "" if resolved.parent == resolved else str(resolved.parent)
+    try:
+        entries = sorted(resolved.iterdir(), key=lambda p: p.name.lower())
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail="cannot read folder: %s" % exc) from exc
+    dirs: list[dict] = []
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        try:
+            if not entry.is_dir():
+                continue
+        except OSError:
+            continue
+        dirs.append({
+            "name": entry.name,
+            "path": str(entry),
+            "has_levels": _dir_has_levels(entry),
+        })
+        if len(dirs) >= 500:
+            break
+    return {
+        "path": str(resolved),
+        "parent": parent,
+        "is_root": False,
+        "has_levels": _dir_has_levels(resolved),
+        "dirs": dirs,
+    }
+
+
+_VERSION_NUM_RE = re.compile(r"\d+")
+
+
+def _parse_version(value: str) -> tuple[int, ...]:
+    core = str(value or "").strip().lstrip("vV").split("-", 1)[0]
+    parts = [int(x) for x in _VERSION_NUM_RE.findall(core)]
+    return tuple(parts) if parts else (0,)
+
+
+def _fetch_latest_release(repo: str = GITHUB_REPO, timeout: float = 5.0) -> dict:
+    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"EnglishFileLocalPlayer/{APP_VERSION}",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@app.get("/api/setup/check_update")
+def setup_check_update() -> dict:
+    """On-demand update check against GitHub Releases (never called on startup)."""
+    fallback_url = f"https://github.com/{GITHUB_REPO}/releases"
+    try:
+        data = _fetch_latest_release(GITHUB_REPO, timeout=5.0)
+    except Exception:
+        return {
+            "status": "offline",
+            "current_version": APP_VERSION,
+            "latest_version": None,
+            "html_url": fallback_url,
+            "message": "Offline / cannot reach GitHub",
+        }
+    if not isinstance(data, dict) or not data.get("tag_name"):
+        return {
+            "status": "offline",
+            "current_version": APP_VERSION,
+            "latest_version": None,
+            "html_url": fallback_url,
+            "message": "Offline / cannot reach GitHub",
+        }
+    tag = str(data["tag_name"]).strip()
+    latest_clean = tag.lstrip("vV")
+    html_url = str(data.get("html_url") or fallback_url)
+    if _parse_version(latest_clean) > _parse_version(APP_VERSION):
+        return {
+            "status": "update_available",
+            "current_version": APP_VERSION,
+            "latest_version": latest_clean,
+            "html_url": html_url,
+            "message": f"Update available: v{latest_clean}",
+        }
+    return {
+        "status": "up_to_date",
+        "current_version": APP_VERSION,
+        "latest_version": latest_clean,
+        "html_url": html_url,
+        "message": f"Up to date (v{APP_VERSION})",
+    }
 
 
 class SetupIndexBody(BaseModel):
@@ -1041,9 +1279,9 @@ def _run_index(root: Path) -> None:
 
 @app.post("/api/setup/index", status_code=202)
 def setup_index(body: SetupIndexBody, request: Request) -> dict:
-    # Gate 14A: only the host computer may point the library at another folder
-    # or start a re-index (a student could otherwise break the teacher's path).
-    _require_local(request)
+    # Gate 14A/16: only the host computer or an unlocked admin may point the
+    # library at another folder or start a re-index.
+    _require_admin(request)
     root = Path(body.source_root).expanduser()
     if not root.is_dir():
         raise HTTPException(status_code=400, detail="folder does not exist: %s" % root)
