@@ -6348,6 +6348,13 @@
           "media_type": "audio",
           "media_id": "sb_1.7",
           "label": "1.7"
+        },
+        {
+          "x": 0.4447,
+          "y": 0.3756,
+          "media_type": "audio",
+          "media_id": "sb_1.5",
+          "label": "1.5"
         }
       ],
       "11": [
@@ -6814,6 +6821,13 @@
           "media_type": "jump",
           "media_id": "p_139",
           "label": "↪ p.138"
+        },
+        {
+          "x": 0.5456,
+          "y": 0.1985,
+          "media_type": "audio",
+          "media_id": "sb_3.10",
+          "label": "3.10"
         }
       ],
       "29": [
@@ -7243,6 +7257,13 @@
           "media_type": "audio",
           "media_id": "sb_5.21",
           "label": "5.21"
+        },
+        {
+          "x": 0.472,
+          "y": 0.5241,
+          "media_type": "audio",
+          "media_id": "sb_5.20",
+          "label": "5.20"
         }
       ],
       "47": [
@@ -7379,6 +7400,27 @@
           "media_type": "jump",
           "media_id": "p_121",
           "label": "↪ p.120"
+        },
+        {
+          "x": 0.0951,
+          "y": 0.36,
+          "media_type": "audio",
+          "media_id": "sb_6.11",
+          "label": "6.11"
+        },
+        {
+          "x": 0.0951,
+          "y": 0.3863,
+          "media_type": "audio",
+          "media_id": "sb_6.12",
+          "label": "6.12"
+        },
+        {
+          "x": 0.5484,
+          "y": 0.4607,
+          "media_type": "audio",
+          "media_id": "sb_6.13",
+          "label": "6.13"
         }
       ],
       "53": [
@@ -7998,6 +8040,13 @@
           "media_type": "audio",
           "media_id": "sb_9.11",
           "label": "9.11"
+        },
+        {
+          "x": 0.0923,
+          "y": 0.4967,
+          "media_type": "audio",
+          "media_id": "sb_9.10",
+          "label": "9.10"
         }
       ],
       "78": [
@@ -8182,6 +8231,20 @@
           "media_type": "video",
           "media_id": "ef5e_preint_10c_1_pronunciation",
           "label": "10C · 1 Pronunciation"
+        },
+        {
+          "x": 0.0932,
+          "y": 0.5815,
+          "media_type": "audio",
+          "media_id": "sb_10.10",
+          "label": "10.10"
+        },
+        {
+          "x": 0.4953,
+          "y": 0.5978,
+          "media_type": "audio",
+          "media_id": "sb_10.12",
+          "label": "10.12"
         }
       ],
       "86": [
@@ -9391,6 +9454,20 @@
           "media_type": "jump",
           "media_id": "p_33",
           "label": "↪ p.32"
+        },
+        {
+          "x": 0.0904,
+          "y": 0.9059,
+          "media_type": "audio",
+          "media_id": "sb_4.1",
+          "label": "4.1"
+        },
+        {
+          "x": 0.5419,
+          "y": 0.8622,
+          "media_type": "audio",
+          "media_id": "sb_4.2",
+          "label": "4.2"
         }
       ],
       "164": [
@@ -9430,6 +9507,20 @@
           "media_type": "jump",
           "media_id": "p_43",
           "label": "↪ p.42"
+        },
+        {
+          "x": 0.541,
+          "y": 0.8167,
+          "media_type": "audio",
+          "media_id": "sb_5.11",
+          "label": "5.11"
+        },
+        {
+          "x": 0.0876,
+          "y": 0.8959,
+          "media_type": "audio",
+          "media_id": "sb_5.9",
+          "label": "5.9"
         }
       ],
       "166": [
@@ -9533,6 +9624,13 @@
           "media_type": "jump",
           "media_id": "p_81",
           "label": "↪ p.80"
+        },
+        {
+          "x": 0.0913,
+          "y": 0.5093,
+          "media_type": "audio",
+          "media_id": "sb_10.3",
+          "label": "10.3"
         }
       ],
       "172": [
@@ -9549,6 +9647,60 @@
           "media_type": "jump",
           "media_id": "p_83",
           "label": "↪ p.82"
+        }
+      ],
+      "24": [
+        {
+          "x": 0.0781,
+          "y": 0.4733,
+          "media_type": "video",
+          "media_id": "ef5e_preint_rc_1and2_video",
+          "label": "Revise & Check · 1&2"
+        }
+      ],
+      "40": [
+        {
+          "x": 0.0796,
+          "y": 0.393,
+          "media_type": "video",
+          "media_id": "ef5e_preint_rc_3and4_video",
+          "label": "Revise & Check · 3&4"
+        }
+      ],
+      "56": [
+        {
+          "x": 0.0783,
+          "y": 0.4241,
+          "media_type": "video",
+          "media_id": "ef5e_preint_rc_5and6_video",
+          "label": "Revise & Check · 5&6"
+        }
+      ],
+      "72": [
+        {
+          "x": 0.4566,
+          "y": 0.4174,
+          "media_type": "video",
+          "media_id": "ef5e_preint_rc_7and8_video",
+          "label": "Revise & Check · 7&8"
+        }
+      ],
+      "88": [
+        {
+          "x": 0.0777,
+          "y": 0.4881,
+          "media_type": "video",
+          "media_id": "ef5e_preint_rc_9and10_video",
+          "label": "Revise & Check · 9&10"
+        }
+      ],
+      "104": [
+        {
+          "x": 0.0786,
+          "y": 0.4115,
+          "media_type": "video",
+          "media_id": "ef5e_preint_rc_11and12_video",
+          "label": "Revise & Check · 11&12"
         }
       ]
     }
