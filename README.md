@@ -1,7 +1,7 @@
 # English File · Local Player
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20%7C%20macOS%20%7C%20Linux-blue)
-![Release](https://img.shields.io/badge/Release-v1.3.2-brightgreen)
+![Release](https://img.shields.io/badge/Release-v1.3.4-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Offline](https://img.shields.io/badge/100%25-Offline-informational)
 
@@ -10,22 +10,24 @@ An independent **100% offline Classroom Presentation Tool & local web player** f
 
 ---
 
-## Что нового в v1.3.3 / What's new
+## Что нового в v1.3.4 / What's New in v1.3.4
 
-- **RU.** Разметка надёжнее сохраняется при перелистывании и смене профиля. Через **Draw → Restore Pins** можно вернуть штатные маркеры текущей страницы и их исходные позиции.
-- **EN.** Annotation saves stay with their page and profile. **Draw → Restore Pins** brings back built-in markers and restores their positions on the current page.
-- **RU.** Исправлена резкость четырёх страниц Pre-Intermediate SB. Добавлены 14 аудиомаркеров и 6 видеомаркеров Revise & Check. Для аудио доступен повтор дорожки.
-- **EN.** Four Pre-Intermediate SB scans render at readable resolution. The release includes 14 verified audio markers and 6 Revise & Check video markers. Repeat plays the current track again.
+- **Все 8 уровней полностью размечены медиапинами (+258 пинов сверх v1.3.3) / All 8 Levels Completed (+258 Verified Pins):** завершена проверка и привязка аудио, видео уроков, *Revise & Check* и *Colloquial English* across *Beginner*, *Elementary*, *Intermediate*, *Intermediate Plus*, *Upper-Intermediate*, *Advanced* и *Advanced Plus* (включая точечный перенос 8C на стр. 69 Elementary и субтитрированный ролик 2B Grammar в Intermediate с сохранением пользовательских правок при обновлении).
+- **Восстановление оффлайн-черновиков после закрытия вкладки / Durable Local Draft Recovery:** при потере связи с сервером или закрытии вкладки штрихи сохраняются локально с привязкой к библиотеке, книге, странице и профилю; при повторном открытии предлагается восстановить черновик или сравнить его с серверной копией прямо на странице (`Compare Both / My Draft / Server`).
+- **Защита от конфликта двух устройств в LAN / Two-Device Concurrency Protection (`409`):** оптимистический контроль ревизий (`base_revision`) предотвращает тихую перезапись правок другого устройства и даёт объединить обе версии (`Keep Both`) или выбрать нужную.
+- **Атомарная смена и переиндексация библиотеки / Atomic Library Switching:** индексация собирает манифесты во временную папку и переключает активную библиотеку только после полного успеха, не повреждая текущие индексы и разметку при ошибке в середине сканирования.
 
 [Подробный журнал изменений / Full changelog](docs/revision/CHANGELOG.md)
 
-## Запуск / Quick Start
+## Какой файл скачать / Quick Start
 
-1. Скачайте исходники v1.3.3 на странице [GitHub Releases](../../releases/tag/v1.3.3) и распакуйте архив. / Download and extract the v1.3.3 source archive from GitHub Releases.
-2. Установите Python 3.11+. На Windows запустите `setup_and_run.bat`, на macOS и Linux — `sh setup_and_run.sh`. Первая установка зависимостей требует интернета. / Install Python 3.11+, then run the launcher for your platform. The first dependency install requires internet access.
-3. В **Library Setup** выберите папку своих локальных материалов и нажмите **Scan & Index Library**. / Select your local library folder in **Library Setup** and click **Scan & Index Library**.
+- **Windows 10/11 (64-bit, без установки Python и без интернета / Portable):**
+  Скачайте **`EF_Local_Player_v1.3.4_Win64_Portable.zip`** из **[GitHub Releases](../../releases/latest)** → распакуйте → двойной клик по `Start_EF_Player.bat` (или `Start_LAN_Server.bat` для класса по Wi-Fi).
+- **macOS / Linux / Headless NAS (требуется Python 3.11+):**
+  Скачайте **`EF_Local_Player_v1.3.4_Mac_Linux.zip`** → распакуйте → выполните `sh setup_and_run.sh` (или `sh setup_and_run.sh --lan`).
+- В **⚙ Library Setup** выберите папку своих локальных материалов и нажмите **Scan & Index Library**.
 
-При переходе с другой копии приложения остановите старый сервер и сделайте резервную копию его папки `data`. Для переноса профилей, разметки и закладок скопируйте эту папку в новую распакованную копию перед первым запуском. / Stop the old server and back up its `data` folder before copying it into the new installation.
+При обновлении остановите старый сервер, сделайте резервную копию папки `data/` и скопируйте её в новую распакованную папку перед первым запуском. / *Stop the old server and back up its `data/` folder before copying it into the new installation.*
 
 ---
 
@@ -102,8 +104,8 @@ python -m uvicorn src.server:app --host 127.0.0.1 --port 8765
 
 Готовые архивы сохраняются в `dist/`:
 
-- `EF_Local_Player_v1.3.3_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
-- `EF_Local_Player_v1.3.3_Source.zip` — архив исходников для Windows, macOS и Linux (без `runtime/`, требует Python 3.11+).
+- `EF_Local_Player_v1.3.4_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
+- `EF_Local_Player_v1.3.4_Mac_Linux.zip` — лёгкая сборка с исходниками и лаунчерами для macOS / Linux / Windows (без `runtime/`, требует Python 3.11+).
 
 ---
 
@@ -115,4 +117,4 @@ python -m uvicorn src.server:app --host 127.0.0.1 --port 8765
 
 ## License
 
-The project's original source files are available under the [MIT License](LICENSE). The app uses PyMuPDF and MuPDF, available under their own [AGPL or commercial licensing terms](https://pymupdf.readthedocs.io/en/latest/about.html). This GitHub release distributes the source of the player. The setup scripts install third-party dependencies on the user's computer.
+The project's original source files are available under the [MIT License](LICENSE). The app uses PyMuPDF and MuPDF, available under their own [AGPL or commercial licensing terms](https://pymupdf.readthedocs.io/en/latest/about.html). The setup scripts in the light archive install third-party dependencies on the user's computer.

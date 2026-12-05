@@ -507,8 +507,8 @@ export class PageAnnotations {
     });
     this._renderStrokes();
     this._applyDrawing();
-    this.onDraftPrompt(null);
     await this.save();
+    if (!this._pendingPrompt) this.onDraftPrompt(null);
   }
 
   save(keepalive = false) {
