@@ -35,7 +35,7 @@ if not exist ".venv\Scripts\python.exe" (
 rem Install dependencies only for a fresh .venv or when an import is missing,
 rem so repeat offline launches start instantly with no network timeouts.
 if "%NEED_DEPS%"=="0" (
-  ".venv\Scripts\python.exe" -c "import fastapi, uvicorn, pymupdf" >nul 2>nul
+  ".venv\Scripts\python.exe" -c "import fastapi, uvicorn, pymupdf, starlette; assert tuple(map(int, starlette.__version__.split('.')[:2])) >= (1, 10)" >nul 2>nul
   if errorlevel 1 set "NEED_DEPS=1"
 )
 

@@ -60,7 +60,7 @@ fi
 . ".venv/bin/activate"
 
 # --- 3. Install the dependencies (skip when already present so offline runs work) ---
-if ! python3 -c "import fastapi, uvicorn, pymupdf" >/dev/null 2>&1; then
+if ! python3 -c "import fastapi, uvicorn, pymupdf, starlette; assert tuple(map(int, starlette.__version__.split('.')[:2])) >= (1, 10)" >/dev/null 2>&1; then
   echo "Installing dependencies ..."
   pip install -r requirements.txt
 fi

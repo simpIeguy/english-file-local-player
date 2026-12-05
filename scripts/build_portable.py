@@ -7,9 +7,9 @@ Run with the project virtual environment::
 It produces::
 
     dist/EF_Local_Player/                          (Windows staging folder)
-    dist/EF_Local_Player_v1.3.1_Win64_Portable.zip (ready to ship, Windows)
-    dist/EF_Local_Player_Mac_Linux/                (light staging folder)
-    dist/EF_Local_Player_v1.3.1_Mac_Linux.zip      (source-only, macOS/Linux)
+    dist/EF_Local_Player_v1.3.3_Win64_Portable.zip (ready to ship, Windows)
+    dist/EF_Local_Player_Source/                (light staging folder)
+    dist/EF_Local_Player_v1.3.3_Source.zip      (source-only, macOS/Linux)
 
 The Windows bundle embeds the official CPython 3.14.2 *embeddable* distribution
 plus the project's dependencies installed into ``runtime/Lib/site-packages``, so
@@ -60,8 +60,8 @@ SITE_PACKAGES = RUNTIME / "Lib" / "site-packages"
 ZIP_PATH = DIST / f"EF_Local_Player_v{APP_VERSION}_Win64_Portable.zip"
 
 # Gate 11: the light, source-only macOS/Linux archive.
-LIGHT_BUNDLE = DIST / "EF_Local_Player_Mac_Linux"
-LIGHT_ZIP = DIST / f"EF_Local_Player_v{APP_VERSION}_Mac_Linux.zip"
+LIGHT_BUNDLE = DIST / "EF_Local_Player_Source"
+LIGHT_ZIP = DIST / f"EF_Local_Player_v{APP_VERSION}_Source.zip"
 
 REQUIREMENTS = PROJECT_ROOT / "requirements.txt"
 
@@ -69,11 +69,13 @@ REQUIREMENTS = PROJECT_ROOT / "requirements.txt"
 COPY_ITEMS = [
     ("dir", "src"),
     ("dir", "web"),
+    ("dir", "docs"),
     ("file", "README.md"),
+    ("file", "LICENSE"),
 ]
 
 # Gate 11: exactly what the light macOS/Linux archive carries.
-LIGHT_DIR_ITEMS = ("src", "web")
+LIGHT_DIR_ITEMS = ("src", "web", "docs")
 LIGHT_ROOT_FILES = ("requirements.txt", "setup_and_run.sh", "setup_and_run.bat",
                     "README.md", "LICENSE")
 # The auto-pin data files normally ride inside src/; the Gate 11 spec also lists
@@ -284,7 +286,7 @@ def copy_project() -> list[str]:
 def verify_default_pins(bundle: Path) -> None:
     """Gate 10B/10C: the auto-pin data files must ship inside the bundle."""
     missing = []
-    for name in ("default_pins.json", "default_offsets.json", "default_page_map.json"):
+    for name in ("default_pins.json", "default_offsets.json", "default_page_map.json", "default_pin_upgrades.json"):
         source = PROJECT_ROOT / "src" / name
         bundled = bundle / "src" / name
         if bundled.is_file():

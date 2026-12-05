@@ -112,3 +112,39 @@ assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
         db.init_db(conn)
         self.assertEqual(conn.execute("SELECT profile_id, last_page FROM book_state").fetchone(),
                          ("default", 8))
+
+    def test_release_pin_upgrade_and_explicit_restore(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        self.enterContext(patch.object(db, "_CONN", conn))
+        db.init_db(conn)
+
+        level, book, page = "03_pre_intermediate", "sb", 25
+        upgrade = json_files.read_index(db.DEFAULT_PIN_UPGRADES_PATH)[level]
+        self.assertEqual(db._level_pins_hash(level), upgrade["to"])
+        self.assertGreater(db.ensure_default_pins(level), 20)
+        first, second, *_ = db.list_pins(level, book, page)
+        manual = db.create_pin(level, book, page, 0.1, 0.2, "audio", "manual")
+
+        # Reconstruct the prior release's seeded state, including user edits.
+        with conn:
+            for added_page, added_ids in upgrade["added"][book].items():
+                conn.executemany(
+                    "DELETE FROM pins WHERE level_id=? AND book=? AND page=? AND media_id=?",
+                    [(level, book, added_page, media_id) for media_id in added_ids],
+                )
+        db.set_meta(db._pins_hash_key(level), upgrade["from"])
+        db.delete_pin(first["id"])
+        moved = db.update_pin(second["id"], 0.99, 0.98)
+        self.assertEqual(db.ensure_default_pins(level), 20)
+        self.assertEqual(db.ensure_default_pins(level), 0)
+        current = db.list_pins(level, book, page)
+        self.assertNotIn(first["media_id"], {pin["media_id"] for pin in current})
+        self.assertIn(moved, current)
+
+        restored = db.restore_default_pins(level, book, page)
+        self.assertIn(first["media_id"], {pin["media_id"] for pin in restored})
+        self.assertIn(second, restored)
+        self.assertIn(manual, restored)
+        self.assertEqual(db.restore_default_pins(level, book, page), restored)

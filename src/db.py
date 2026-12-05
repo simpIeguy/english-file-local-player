@@ -51,6 +51,7 @@ MAX_PROFILE_NAME_LEN = 40
 # ``EF_DEFAULT_PINS`` at another file; otherwise ``./src/default_pins.json`` is
 # used (and is copied into the portable bundle together with ``src/``).
 DEFAULT_PINS_PATH = Path(__file__).resolve().parent / "default_pins.json"
+DEFAULT_PIN_UPGRADES_PATH = DEFAULT_PINS_PATH.with_name("default_pin_upgrades.json")
 
 # Gate 10C: five Student's Books (03, 05, 06, 07, 08) have no embedded table of
 # contents, so the printed-page -> PDF-page offset was solved once by OCR and is
@@ -629,6 +630,18 @@ def seed_default_pins(level_id, path=None, force=False,
     return inserted
 
 
+def _apply_pin_upgrade(conn, profile_id, level_id, added):
+    """Insert only newly shipped identities, preserving deliberate deletions."""
+    level = load_default_pins().get(level_id, {})
+    return sum(
+        _insert_pin_row(conn, profile_id, level_id, book, int(page), pin)
+        for book, pages in added.items()
+        for page, media_ids in pages.items()
+        for pin in level.get(book, {}).get(page, ())
+        if pin["media_id"] in media_ids
+    )
+
+
 def ensure_default_pins(level_id, profile_id: str = DEFAULT_PROFILE_ID) -> int:
     """Keep a profile's default pins in sync with ``default_pins.json``.
 
@@ -645,8 +658,17 @@ def ensure_default_pins(level_id, profile_id: str = DEFAULT_PROFILE_ID) -> int:
         return 0
     key = _pins_hash_key(level_id, profile_id)
     with _LOCK:
-        if get_meta(key) == current:
+        previous = get_meta(key)
+        if previous == current:
             return 0
+        if previous and default_pins_path() == DEFAULT_PINS_PATH:
+            upgrade = read_index(DEFAULT_PIN_UPGRADES_PATH).get(level_id)
+            if upgrade and (previous, current) == (upgrade["from"], upgrade["to"]):
+                conn = _conn()
+                with conn:
+                    inserted = _apply_pin_upgrade(conn, profile_id, level_id, upgrade["added"])
+                    conn.execute("UPDATE meta SET value=? WHERE key=?", (current, key))
+                return inserted
         inserted = seed_default_pins(level_id, profile_id=profile_id, force=True)
         set_meta(key, current)
         return inserted
@@ -682,6 +704,30 @@ def reset_default_pins(level_id, book, page, path=None,
                 inserted += 1
         conn.commit()
     return inserted
+
+
+def restore_default_pins(level_id, book, page, profile_id: str = DEFAULT_PROFILE_ID):
+    """Restore missing defaults and reposition unambiguous default matches."""
+    profile_id = _norm_profile(profile_id)
+    defaults = load_default_pins().get(level_id, {}).get(book, {}).get(str(page), [])
+    ensure_default_pins(level_id, profile_id)
+    with _LOCK:
+        conn = _conn()
+        pins = list_pins(level_id, book, page, profile_id)
+        by_media = {}
+        for pin in pins:
+            by_media.setdefault((pin["media_type"], pin["media_id"]), []).append(pin)
+        with conn:
+            for default in defaults:
+                matches = by_media.get((default["media_type"], default["media_id"]), [])
+                if not matches:
+                    _insert_pin_row(conn, profile_id, level_id, book, page, default)
+                elif len(matches) == 1 and matches[0]["label"] == default.get("label"):
+                    conn.execute(
+                        "UPDATE pins SET x=?, y=? WHERE id=? AND profile_id=?",
+                        (default["x"], default["y"], matches[0]["id"], profile_id),
+                    )
+        return list_pins(level_id, book, page, profile_id)
 
 
 # ---------------------------------------------------------------------------

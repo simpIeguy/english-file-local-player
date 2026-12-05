@@ -641,6 +641,12 @@ def post_pin(body: PinBody, request: Request) -> dict:
     )
 
 
+@app.post("/api/pins/restore/{level_id}/{book}/{page}")
+def restore_pins(level_id: str, book: str, page: int, request: Request) -> dict:
+    _validate_target(level_id, book)
+    return {"pins": db.restore_default_pins(level_id, book, page, get_profile_id(request))}
+
+
 @app.delete("/api/pins/{pin_id}")
 def delete_pin(pin_id: int, request: Request) -> dict:
     profile_id = get_profile_id(request)

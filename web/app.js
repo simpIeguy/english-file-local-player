@@ -3245,6 +3245,29 @@ function wireEvents() {
 
   on(el.undoBtn, "click", undoLast);
   on(el.backBtn, "click", goBack);
+  on($("restore-pins"), "click", async (event) => {
+    const anno = annos[0];
+    if (!anno) return;
+    const page = pdfToBookPage(anno.page, anno.book);
+    if (!window.confirm(`Restore built-in markers and their positions on page ${page}?`)) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await anno.request(
+        `/api/pins/restore/${encodeURIComponent(anno.levelId)}/${anno.book}/${anno.page}`,
+        { method: "POST" },
+      );
+      const data = await response.json();
+      if (annos.includes(anno)) {
+        anno.setPins(data.pins);
+        status(`Built-in markers restored on page ${page}.`);
+      }
+    } catch {
+      if (annos.includes(anno)) status("Could not restore the page markers. Try again.");
+    } finally {
+      button.disabled = false;
+    }
+  });
   on(el.clearBtn, "click", async () => {
     const drawings = annos.slice();
     const notes = textLayers.slice();
