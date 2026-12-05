@@ -7,13 +7,18 @@ Read-only against SOURCE_ROOT. Produces:
 No web server, no UI.
 """
 
-import json
 import os
 import re
 import sys
 import warnings
 from collections import Counter, OrderedDict
 from pathlib import Path
+
+try:
+    from .json_files import write_json
+except ImportError:  # standalone scripts
+    from json_files import write_json
+
 
 warnings.simplefilter("ignore")  # silence the fitz -> pymupdf deprecation notice
 import fitz  # PyMuPDF 2.x alias
@@ -979,9 +984,7 @@ def describe_unrecognized_folder(selected_path) -> str:
 def _write_manifest(manifest):
     os.makedirs(str(MANIFESTS_DIR), exist_ok=True)
     out_path = os.path.join(str(MANIFESTS_DIR), manifest["level_id"] + ".json")
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    write_json(out_path, manifest)
     return out_path
 
 

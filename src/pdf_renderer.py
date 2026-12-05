@@ -200,6 +200,9 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
         return cached
 
     with _DOC_LOCK:
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached
         doc = _get_doc(key_path)
         if page_num > doc.page_count:
             raise ValueError(
@@ -218,7 +221,7 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
             # blank page instead so the UI can still tell the page exists.
             data = _placeholder_jpeg(page, scale)
 
-    _cache_put(cache_key, data)
+        _cache_put(cache_key, data)
     return data
 
 
@@ -240,5 +243,5 @@ def clear_cache() -> None:
             except Exception:  # noqa: BLE001 - best effort
                 pass
         _DOCS.clear()
-    with _CACHE_LOCK:
-        _CACHE.clear()
+        with _CACHE_LOCK:
+            _CACHE.clear()

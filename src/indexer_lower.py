@@ -47,10 +47,15 @@ Differences from 05..08 that this module handles (all evidence-based, see
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import warnings
+
+try:
+    from .json_files import write_json
+except ImportError:  # standalone scripts
+    from json_files import write_json
+
 
 warnings.simplefilter("ignore")
 import fitz  # noqa: E402
@@ -842,9 +847,7 @@ def write_all():
     results = []
     for meta, manifest, stats in build_all():
         out_path = os.path.join(str(MANIFESTS_DIR), meta["level_id"] + ".json")
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+        write_json(out_path, manifest)
         print(
             "wrote %s  (units=%d, audio=%d, video=%d)"
             % (out_path, len(manifest["units"]), len(manifest["audio"]), len(manifest["video"]))

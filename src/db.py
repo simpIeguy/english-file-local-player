@@ -33,6 +33,12 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    from .json_files import read_index
+except ImportError:  # standalone scripts
+    from json_files import read_index
+
+
 _LOCK = threading.RLock()
 _CONN = None
 _PATH = None
@@ -451,7 +457,7 @@ def load_default_pins(path=None) -> dict:
     if not p.is_file():
         return {}
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = read_index(p)
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}

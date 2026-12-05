@@ -20,7 +20,14 @@ import json
 import os
 import secrets
 import socket
+import threading
 from pathlib import Path
+
+try:
+    from .json_files import write_json
+except ImportError:  # standalone scripts
+    from json_files import write_json
+
 
 APP_VERSION = "1.3.2"
 GITHUB_URL = "https://github.com/simpIeguy/english-file-local-player"
@@ -76,12 +83,13 @@ def get_app_settings() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_settings_lock = threading.RLock()
+
+
 def set_app_settings(settings: dict) -> dict:
     """Persist a settings document, preserving unknown keys."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    APP_SETTINGS_PATH.write_text(
-        json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    with _settings_lock:
+        write_json(APP_SETTINGS_PATH, settings)
     return settings
 
 
@@ -92,10 +100,11 @@ def get_teacher_lock() -> bool:
 
 def set_teacher_lock(enabled: bool) -> bool:
     """Persist the teacher-lock flag and return its new value."""
-    settings = get_app_settings()
-    settings["teacher_lock"] = bool(enabled)
-    set_app_settings(settings)
-    return bool(enabled)
+    with _settings_lock:
+        settings = get_app_settings()
+        settings["teacher_lock"] = bool(enabled)
+        set_app_settings(settings)
+        return bool(enabled)
 
 
 def is_remote_setup_allowed() -> bool:
@@ -114,14 +123,15 @@ def get_admin_pin() -> str:
     env_pin = os.environ.get("EF_ADMIN_PIN", "").strip()
     if env_pin:
         return env_pin
-    settings = get_app_settings()
-    stored = str(settings.get("admin_pin") or "").strip()
-    if stored:
-        return stored
-    pin = "%06d" % secrets.randbelow(1_000_000)
-    settings["admin_pin"] = pin
-    set_app_settings(settings)
-    return pin
+    with _settings_lock:
+        settings = get_app_settings()
+        stored = str(settings.get("admin_pin") or "").strip()
+        if stored:
+            return stored
+        pin = "%06d" % secrets.randbelow(1_000_000)
+        settings["admin_pin"] = pin
+        set_app_settings(settings)
+        return pin
 
 
 def ensure_admin_pin() -> str:
@@ -135,11 +145,12 @@ def set_source_root(path) -> Path:
     target = Path(str(path)).expanduser()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-    settings = get_app_settings()
-    settings["source_root"] = str(target)
-    set_app_settings(settings)
-    SOURCE_ROOT = target
-    return target
+    with _settings_lock:
+        settings = get_app_settings()
+        settings["source_root"] = str(target)
+        set_app_settings(settings)
+        SOURCE_ROOT = target
+        return target
 
 
 # Backwards-compatible snapshot for the older modules/tests that still import

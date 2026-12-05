@@ -11,7 +11,6 @@ can escape the strictly read-only source tree.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-import json
 import os
 import secrets
 import socket
@@ -19,6 +18,12 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+
+try:
+    from .json_files import read_index
+except ImportError:  # standalone scripts
+    from json_files import read_index
+
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -264,7 +269,7 @@ def _load_manifest(level_id: str) -> dict:
     if not path.is_file():
         raise HTTPException(status_code=404, detail="level not found")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return read_index(path)
     except (OSError, ValueError) as exc:  # pragma: no cover - defensive
         raise HTTPException(status_code=500, detail="manifest unreadable") from exc
 
@@ -402,7 +407,7 @@ def list_levels() -> list:
     if manifests.is_dir():
         for path in sorted(manifests.glob("*.json")):
             try:
-                m = json.loads(path.read_text(encoding="utf-8"))
+                m = read_index(path)
             except (OSError, ValueError):
                 continue
             levels.append(
@@ -543,7 +548,7 @@ def book_page(
     return Response(
         content=data,
         media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "no-store" if book == "tg" else "private, max-age=3600"},
     )
 
 
@@ -758,7 +763,7 @@ def _level_display_name(level_id: str) -> str:
         if level_id == os.path.basename(level_id):
             path = _abs(MANIFESTS_DIR) / ("%s.json" % level_id)
             if path.is_file():
-                m = json.loads(path.read_text(encoding="utf-8"))
+                m = read_index(path)
                 name = m.get("display_name") or level_id
     except (OSError, ValueError):
         name = level_id
@@ -1285,5 +1290,5 @@ def media(rel_path: str) -> FileResponse:
     return FileResponse(
         path,
         media_type=MEDIA_TYPES[ext],
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "no-store" if book == "tg" else "private, max-age=3600"},
     )
