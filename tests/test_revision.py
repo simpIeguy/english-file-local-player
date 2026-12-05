@@ -49,6 +49,21 @@ class RevisionTests(unittest.TestCase):
             self.assertEqual(scrub.call_count, 1)
             self.assertTrue(all(data == images[0] for data in images))
 
+    def test_miniature_scanned_page_renders_at_native_resolution(self):
+        path = self.folder / "scan.pdf"
+        image = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 760, 960))
+        image.clear_with(255)
+        with pymupdf.open() as doc:
+            doc.new_page(width=95, height=120).insert_image(
+                pymupdf.Rect(0, 0, 95, 120), pixmap=image,
+            )
+            doc.new_page(width=95, height=120)
+            doc.save(path)
+        scan = pymupdf.Pixmap(pdf_renderer.render_page_jpeg(path, 1, 2))
+        blank = pymupdf.Pixmap(pdf_renderer.render_page_jpeg(path, 2, 2))
+        self.assertEqual((scan.width, scan.height), (760, 960))
+        self.assertEqual((blank.width, blank.height), (190, 240))
+
     def test_media_range_and_stale_profile(self):
         # Importing server opens its database. Isolate that process from the user's state.
         (self.folder / "track.mp3").write_bytes(b"0123456789")

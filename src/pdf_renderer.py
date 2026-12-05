@@ -181,6 +181,23 @@ def _scrub_watermark(page, pix, scale: float) -> int:
     return painted
 
 
+def _scan_scale(page, scale: float) -> float:
+    """Keep miniature PDF pages with full-page scans readable at normal zoom."""
+    bounds = page.rect * page.derotation_matrix
+    longest = max(bounds.width, bounds.height)
+    if longest >= 350 or longest <= 0:
+        return scale
+
+    for info in page.get_image_info():
+        image_rect = pymupdf.Rect(info["bbox"])
+        if (image_rect & bounds).get_area() < 0.95 * bounds.get_area():
+            continue
+        # Stop at the source resolution and bound the output size.
+        native_scale = max(info["width"], info["height"]) / longest
+        return max(scale, min(native_scale, 2048 / longest))
+    return scale
+
+
 def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> bytes:
     """Render one 1-based page to JPEG bytes.
 
@@ -210,6 +227,7 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
             )
         page = doc.load_page(page_num - 1)
         try:
+            scale = _scan_scale(page, scale)
             pix = page.get_pixmap(
                 matrix=pymupdf.Matrix(scale, scale), alpha=False
             )

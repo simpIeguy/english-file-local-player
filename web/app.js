@@ -969,7 +969,7 @@ function renderPages() {
       if (!aspect && img.naturalHeight) { aspect = img.naturalWidth / img.naturalHeight; relayout(); }
     });
     on(img, "error", () => { status(`Failed to render ${state.book.toUpperCase()} page ${page}.`); });
-    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${baseScale}&v=${libraryEpoch}`;
+    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${baseScale}&v=${libraryEpoch}&r=2`;
     wrap.appendChild(img);
 
     const anno = new PageAnnotations(wrap, {
@@ -1024,7 +1024,7 @@ function applyImageScale(pct) {
     if (String(img.dataset.scale) === String(want)) continue;
     const page = wrap.dataset.page;
     img.dataset.scale = String(want);
-    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${want}&v=${libraryEpoch}`;
+    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${want}&v=${libraryEpoch}&r=2`;
   }
 }
 
@@ -2141,7 +2141,7 @@ function renderSplitPages() {
   on(img, "load", () => {
     if (img.naturalHeight) { splitAspect = img.naturalWidth / img.naturalHeight; relayoutSplit(); }
   });
-  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${book}/page/${state.splitPage}?scale=${scale}&v=${libraryEpoch}`;
+  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${book}/page/${state.splitPage}?scale=${scale}&v=${libraryEpoch}&r=2`;
   wrap.appendChild(img);
   el.splitPages.appendChild(wrap);
   refreshPageScaleObservers();
@@ -2161,7 +2161,7 @@ function applySplitImageScale() {
   const want = desiredSplitScale();
   if (String(img.dataset.scale) === String(want)) return;
   img.dataset.scale = String(want);
-  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.splitBook}/page/${state.splitPage}?scale=${want}&v=${libraryEpoch}`;
+  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.splitBook}/page/${state.splitPage}?scale=${want}&v=${libraryEpoch}&r=2`;
 }
 
 function relayoutSplit() {
