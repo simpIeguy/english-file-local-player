@@ -631,7 +631,7 @@ def seed_default_pins(level_id, path=None, force=False,
 
 
 def _apply_pin_upgrade(conn, profile_id, level_id, upgrade):
-    """Apply shipped additions and correct positions untouched by the reader."""
+    """Apply shipped corrections without changing reader-customized pins."""
     level = load_default_pins().get(level_id, {})
     inserted = sum(
         _insert_pin_row(conn, profile_id, level_id, book, int(page), pin)
@@ -659,6 +659,13 @@ def _apply_pin_upgrade(conn, profile_id, level_id, upgrade):
                 and [pin["x"], pin["y"]] == move["old_position"]):
             conn.execute("UPDATE pins SET x=?, y=? WHERE id=?",
                          (original["x"], original["y"], pin["id"]))
+    for retired in upgrade.get("retired", []):
+        existing = [
+            pin for pin in list_pins(level_id, retired["book"], retired["page"], profile_id)
+            if (pin["media_type"], pin["media_id"]) == (retired["media_type"], retired["media_id"])
+        ]
+        if len(existing) == 1 and all(existing[0][key] == value for key, value in retired.items()):
+            conn.execute("DELETE FROM pins WHERE id=?", (existing[0]["id"],))
     return inserted
 
 

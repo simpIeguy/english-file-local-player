@@ -284,5 +284,55 @@
         ]
       }
     ]
+  },
+  "04_intermediate": {
+    "from": "487f8e78772651cd",
+    "to": "c923c96d90e79517",
+    "added": {
+      "sb": {
+        "165": [
+          "sb_3.22",
+          "sb_3.23"
+        ],
+        "24": [
+          "ef5e_int_2b_2_grammar_subtitles"
+        ],
+        "28": [
+          "ef5e_int_rc_1and2_video"
+        ],
+        "48": [
+          "ef5e_int_rc_3and4_video"
+        ],
+        "68": [
+          "ef5e_int_rc_5and6_video"
+        ],
+        "88": [
+          "ef5e_int_rc_7and8_video"
+        ],
+        "108": [
+          "ef5e_int_rc_9and10_video"
+        ]
+      }
+    },
+    "retired": [
+      {
+        "book": "sb",
+        "page": 23,
+        "x": 0.0945,
+        "y": 0.4137,
+        "media_type": "video",
+        "media_id": "ef5e_int_2b_1b_listening",
+        "label": "2B · 1b Listening"
+      },
+      {
+        "book": "sb",
+        "page": 24,
+        "x": 0.0988,
+        "y": 0.1083,
+        "media_type": "video",
+        "media_id": "ef5e_int_2b_1_listening_subtitles",
+        "label": "2B · 1 Listening Subtitles"
+      }
+    ]
   }
 }

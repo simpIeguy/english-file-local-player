@@ -10685,23 +10685,9 @@
           "media_type": "video",
           "media_id": "ef5e_int_2b_1_listening_subtitles",
           "label": "2B · 1 Listening Subtitles"
-        },
-        {
-          "x": 0.0945,
-          "y": 0.4137,
-          "media_type": "video",
-          "media_id": "ef5e_int_2b_1b_listening",
-          "label": "2B · 1b Listening"
         }
       ],
       "24": [
-        {
-          "x": 0.0988,
-          "y": 0.1083,
-          "media_type": "video",
-          "media_id": "ef5e_int_2b_1_listening_subtitles",
-          "label": "2B · 1 Listening Subtitles"
-        },
         {
           "x": 0.266,
           "y": 0.6407,
@@ -10729,6 +10715,13 @@
           "media_type": "audio",
           "media_id": "sb_2.14",
           "label": "2.14"
+        },
+        {
+          "x": 0.0993,
+          "y": 0.1084,
+          "media_type": "video",
+          "media_id": "ef5e_int_2b_2_grammar_subtitles",
+          "label": "2B · 2 Grammar Subtitles"
         }
       ],
       "26": [
@@ -13037,6 +13030,20 @@
           "media_type": "jump",
           "media_id": "p_36",
           "label": "↪ p.35"
+        },
+        {
+          "x": 0.0904,
+          "y": 0.9052,
+          "media_type": "audio",
+          "media_id": "sb_3.22",
+          "label": "3.22"
+        },
+        {
+          "x": 0.5419,
+          "y": 0.7807,
+          "media_type": "audio",
+          "media_id": "sb_3.23",
+          "label": "3.23"
         }
       ],
       "166": [
@@ -13284,6 +13291,51 @@
           "media_type": "jump",
           "media_id": "p_92",
           "label": "↪ p.91"
+        }
+      ],
+      "28": [
+        {
+          "x": 0.0782,
+          "y": 0.377,
+          "media_type": "video",
+          "media_id": "ef5e_int_rc_1and2_video",
+          "label": "Revise & Check · 1&2"
+        }
+      ],
+      "48": [
+        {
+          "x": 0.08,
+          "y": 0.4133,
+          "media_type": "video",
+          "media_id": "ef5e_int_rc_3and4_video",
+          "label": "Revise & Check · 3&4"
+        }
+      ],
+      "68": [
+        {
+          "x": 0.0783,
+          "y": 0.4252,
+          "media_type": "video",
+          "media_id": "ef5e_int_rc_5and6_video",
+          "label": "Revise & Check · 5&6"
+        }
+      ],
+      "88": [
+        {
+          "x": 0.0798,
+          "y": 0.4759,
+          "media_type": "video",
+          "media_id": "ef5e_int_rc_7and8_video",
+          "label": "Revise & Check · 7&8"
+        }
+      ],
+      "108": [
+        {
+          "x": 0.0798,
+          "y": 0.4122,
+          "media_type": "video",
+          "media_id": "ef5e_int_rc_9and10_video",
+          "label": "Revise & Check · 9&10"
         }
       ]
     }

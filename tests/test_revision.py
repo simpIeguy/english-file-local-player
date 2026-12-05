@@ -187,3 +187,41 @@ assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
                 }
                 self.assertEqual(actual, expected[scenario])
                 self.assertEqual(db.ensure_default_pins(level, profile), 0)
+
+    def test_intermediate_upgrade_preserves_customized_retired_pins(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        self.enterContext(patch.object(db, "_CONN", conn))
+        db.init_db(conn)
+
+        level, book, page = "04_intermediate", "sb", 24
+        upgrade = json_files.read_index(db.DEFAULT_PIN_UPGRADES_PATH)[level]
+        self.assertEqual(db._level_pins_hash(level), upgrade["to"])
+        retired = next(pin for pin in upgrade["retired"] if pin["page"] == page)
+        replacement, = upgrade["added"][book][str(page)]
+
+        for scenario in ("untouched", "moved", "deleted", "duplicate"):
+            with self.subTest(scenario=scenario):
+                profile = db.create_profile(scenario)["id"]
+                db.set_meta(db._pins_hash_key(level, profile), upgrade["from"])
+                position = (0.8, 0.9) if scenario == "moved" else (retired["x"], retired["y"])
+                if scenario != "deleted":
+                    db.create_pin(level, book, page, *position, "video",
+                                  retired["media_id"], retired["label"], profile)
+                if scenario == "duplicate":
+                    db.create_pin(level, book, page, 0.8, 0.9, "video",
+                                  retired["media_id"], retired["label"], profile)
+                self.assertEqual(db.ensure_default_pins(level, profile), 8)
+                pins = db.list_pins(level, book, page, profile)
+                self.assertIn(replacement, {pin["media_id"] for pin in pins})
+                current = [(pin["x"], pin["y"]) for pin in pins
+                           if pin["media_id"] == retired["media_id"]]
+                expected = {
+                    "untouched": [],
+                    "moved": [position],
+                    "deleted": [],
+                    "duplicate": [position, (0.8, 0.9)],
+                }
+                self.assertEqual(current, expected[scenario])
+                self.assertEqual(db.ensure_default_pins(level, profile), 0)
