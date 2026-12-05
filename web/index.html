@@ -205,13 +205,14 @@
         <div id="ab-head">
           <button id="ab-mini-play" class="icon-btn ab-mini-only" title="Play / Pause">▶</button>
           <div id="ab-title" class="muted">No track selected</div>
+          <button id="ab-loop" aria-pressed="false" title="A–B phrase repeat: click to mark A">A–B</button>
           <button id="ab-repeat" aria-pressed="false" title="Repeat this recording">Repeat</button>
           <button id="audio-minimize" class="icon-btn" title="Minimize audio player" aria-expanded="true" aria-controls="ab-audio ab-speeds">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <button id="audio-close" class="icon-btn" title="Stop &amp; close audio player">✕</button>
         </div>
-        <audio id="ab-audio" controls preload="none"></audio>
+        <audio id="ab-audio" controls preload="metadata"></audio>
         <div id="ab-speeds" class="ab-controls">
           <button data-rate="0.75">0.75×</button>
           <button data-rate="0.9">0.9×</button>

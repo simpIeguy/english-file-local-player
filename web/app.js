@@ -233,6 +233,8 @@ let pendingPin = null;      // { media_type, media_id, label }
 let hasTrack = false;
 let audioBarOpen = false;
 let audioMinimized = false;
+let abLoopA = null;
+let abLoopB = null;
 let savePageTimer = null;
 let pendingPageSave = false;
 let prevViewBeforeSplit = 1;
@@ -441,6 +443,7 @@ async function loadLevel(levelId) {
     el.abAudio.load();
     activeAudioId = null;
     hasTrack = false;
+    clearAudioABLoop();
     setAudioBar(false);
   }
   manifest = data;
@@ -1432,6 +1435,65 @@ function syncActiveAudioCards() {
   }
 }
 
+function _fmtMMSS(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+function syncAudioABButton() {
+  const btn = $("ab-loop");
+  if (!btn) return;
+  btn.classList.remove("active", "active-a");
+  if (abLoopA == null) {
+    btn.textContent = "A–B";
+    btn.setAttribute("aria-pressed", "false");
+    btn.title = "A–B phrase repeat: click to mark start (A)";
+  } else if (abLoopB == null) {
+    btn.textContent = `A ${_fmtMMSS(abLoopA)}→B`;
+    btn.classList.add("active-a");
+    btn.setAttribute("aria-pressed", "true");
+    btn.title = `Start A at ${_fmtMMSS(abLoopA)} — click again to mark end (B)`;
+  } else {
+    btn.textContent = `${_fmtMMSS(abLoopA)}–${_fmtMMSS(abLoopB)} ✕`;
+    btn.classList.add("active");
+    btn.setAttribute("aria-pressed", "true");
+    btn.title = `Repeating ${_fmtMMSS(abLoopA)}–${_fmtMMSS(abLoopB)} — click to clear`;
+  }
+}
+
+function clearAudioABLoop() {
+  abLoopA = null;
+  abLoopB = null;
+  syncAudioABButton();
+}
+
+function cycleAudioABLoop() {
+  if (!hasTrack || !el.abAudio) return;
+  const now = Number(el.abAudio.currentTime) || 0;
+  if (abLoopA == null) {
+    abLoopA = now;
+  } else if (abLoopB == null) {
+    const lo = Math.min(abLoopA, now);
+    const hi = Math.max(abLoopA, now);
+    if (hi - lo < 0.25) {
+      // Second click on essentially the same spot cancels A without an empty loop.
+      abLoopA = null;
+      abLoopB = null;
+    } else {
+      abLoopA = lo;
+      abLoopB = hi;
+      el.abAudio.currentTime = abLoopA;
+      if (el.abAudio.paused) el.abAudio.play().catch(() => {});
+    }
+  } else {
+    abLoopA = null;
+    abLoopB = null;
+  }
+  syncAudioABButton();
+}
+
 function setRepeatTrack(enabled) {
   el.abAudio.loop = enabled;
   const button = $("ab-repeat");
@@ -1441,6 +1503,7 @@ function setRepeatTrack(enabled) {
 
 function playAudio(audio) {
   setRepeatTrack(false);
+  clearAudioABLoop();
   activeAudioId = audio.id;
   el.abTitle.textContent = audio.unit_id ? `${audio.label} · ${audio.unit_id}` : (audio.label || audio.id);
   el.abAudio.src = mediaUrl(audio.rel_path);
@@ -3409,7 +3472,13 @@ function wireEvents() {
       document.querySelectorAll("#audio-bar .ab-controls button[data-rate]").forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
+  on($("ab-loop"), "click", cycleAudioABLoop);
   on($("ab-repeat"), "click", () => setRepeatTrack(!el.abAudio.loop));
+  on(el.abAudio, "timeupdate", () => {
+    if (abLoopA != null && abLoopB != null && el.abAudio.currentTime >= abLoopB) {
+      el.abAudio.currentTime = abLoopA;
+    }
+  });
   on(el.abAudio, "error", () => {
     if (hasTrack && el.abAudio.hasAttribute("src")) {
       status("Could not play this recording. Check that the audio file exists, then scan the library again.");
@@ -3427,12 +3496,19 @@ function wireEvents() {
     if (el.abAudio) el.abAudio.pause();
     hasTrack = false;
     activeAudioId = null;
+    clearAudioABLoop();
     syncActiveAudioCards();
     setAudioBar(false);
   });
   on(el.abAudio, "play", syncActiveAudioCards);
   on(el.abAudio, "pause", syncActiveAudioCards);
-  on(el.abAudio, "ended", syncActiveAudioCards);
+  on(el.abAudio, "ended", () => {
+    if (abLoopA != null && abLoopB != null && el.abAudio) {
+      el.abAudio.currentTime = abLoopA;
+      el.abAudio.play().catch(() => {});
+    }
+    syncActiveAudioCards();
+  });
 
   on(el.vmClose, "click", closeVideo);
   on(el.vmSubs, "click", toggleVideoSubtitles);
