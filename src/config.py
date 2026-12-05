@@ -29,7 +29,7 @@ except ImportError:  # standalone scripts
     from json_files import write_json
 
 
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 GITHUB_URL = "https://github.com/simpIeguy/english-file-local-player"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
