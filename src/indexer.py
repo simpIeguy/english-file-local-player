@@ -10,6 +10,7 @@ No web server, no UI.
 import os
 import re
 import sys
+import tempfile
 import warnings
 from collections import Counter, OrderedDict
 from pathlib import Path
@@ -55,6 +56,11 @@ def set_source_root_for_indexing(source_root=None):
     root = Path(source_root) if source_root is not None else get_source_root()
     _CURRENT_ROOT = root
     return root
+
+
+def _reset_current_root(prev_root):
+    global _CURRENT_ROOT
+    _CURRENT_ROOT = prev_root
 
 
 # ---------------------------------------------------------------------------
@@ -981,68 +987,118 @@ def describe_unrecognized_folder(selected_path) -> str:
     )
 
 
-def _write_manifest(manifest):
-    os.makedirs(str(MANIFESTS_DIR), exist_ok=True)
-    out_path = os.path.join(str(MANIFESTS_DIR), manifest["level_id"] + ".json")
+def _write_manifest(manifest, manifests_dir=None):
+    target_dir = Path(manifests_dir) if manifests_dir is not None else Path(MANIFESTS_DIR)
+    os.makedirs(str(target_dir), exist_ok=True)
+    out_path = str(target_dir / (manifest["level_id"] + ".json"))
     write_json(out_path, manifest)
     return out_path
 
 
-def index_all_levels(source_root, progress_cb=None, only_level_id=None):
-    """Index every level present under ``source_root`` and write its manifest.
+def _commit_staged_manifests(staging_dir: Path, target_dir: Path, present_ids: set[str]):
+    """Atomically publish all staged manifests into ``target_dir``.
 
-    * Levels that are not present are skipped without an error.
+    Snapshots any existing known-level manifests first so an unexpected I/O
+    failure mid-publish restores the previous set cleanly instead of leaving a
+    half-replaced library.
+    """
+    os.makedirs(str(target_dir), exist_ok=True)
+    known = set(_known_level_ids())
+    backup: dict[Path, bytes | None] = {}
+    for lid in known | present_ids:
+        dest = target_dir / (lid + ".json")
+        if dest not in backup:
+            backup[dest] = dest.read_bytes() if dest.is_file() else None
+
+    staged_files = {p.name: p for p in sorted(staging_dir.glob("*.json"))}
+    removed = []
+    try:
+        for fname, staged_path in staged_files.items():
+            os.replace(str(staged_path), str(target_dir / fname))
+        for level_id in _known_level_ids():
+            if level_id in present_ids:
+                continue
+            stale = target_dir / (level_id + ".json")
+            if stale.is_file():
+                os.remove(str(stale))
+                removed.append(level_id)
+                print("removed stale manifest %s" % stale)
+    except OSError:
+        for dest, data in backup.items():
+            try:
+                if data is None:
+                    if dest.is_file():
+                        os.remove(str(dest))
+                else:
+                    tmp = dest.with_suffix(".rollback.tmp")
+                    tmp.write_bytes(data)
+                    os.replace(str(tmp), str(dest))
+            except OSError:
+                pass
+        raise
+    return removed
+
+
+def index_all_levels(source_root, progress_cb=None, only_level_id=None):
+    """Index every level present under ``source_root`` and publish atomically.
+
+    * All discovered levels are built and written into a sibling temporary
+      staging directory first so an error mid-scan never leaves partial
+      manifests or breaks the previously active library.
     * When ``only_level_id`` is set (single-level selection), only that level is
       indexed so unrelated sibling folders are untouched.
-    * Manifests of *known* levels that are no longer present are deleted, so an
-      outdated library never leaves a phantom level behind.
+    * Stale manifests of *known* levels that are no longer present are removed
+      only after every new level builds cleanly.
     * ``progress_cb(step, total, level_folder, status)`` is called before and
       after each level.
     * The renderer's open-document / image cache is cleared at the end.
     * Nothing is written to ``./audit`` here (only the explicit CLI ``--verify``
       flag does that).
     """
+    prev_root = _CURRENT_ROOT
     root = set_source_root_for_indexing(source_root)
     if root is None or not Path(root).is_dir():
+        _reset_current_root(prev_root)
         raise ValueError("library folder does not exist: %s" % (source_root,))
 
-    os.makedirs(str(MANIFESTS_DIR), exist_ok=True)
+    target_dir = Path(MANIFESTS_DIR)
+    os.makedirs(str(target_dir.parent), exist_ok=True)
     discovered = discover_levels(root, only_level_id=only_level_id)
     total = len(discovered)
 
     indexed = []
-    for step, (meta, builder) in enumerate(discovered, start=1):
-        name = meta["folder_name"]
-        if progress_cb:
-            progress_cb(step, total, name, "indexing")
-        manifest, _stats = builder(meta, root)
-        out_path = _write_manifest(manifest)
-        indexed.append(
-            {
-                "level_id": meta["level_id"],
-                "folder_name": name,
-                "units": len(manifest["units"]),
-                "audio": len(manifest["audio"]),
-                "video": len(manifest["video"]),
-            }
-        )
-        print(
-            "wrote %s  (units=%d, audio=%d, video=%d)"
-            % (out_path, len(manifest["units"]), len(manifest["audio"]), len(manifest["video"]))
-        )
-        if progress_cb:
-            progress_cb(step, total, name, "done")
-
     present = {meta["level_id"] for meta, _ in discovered}
-    removed = []
-    for level_id in _known_level_ids():
-        if level_id in present:
-            continue
-        stale = os.path.join(str(MANIFESTS_DIR), level_id + ".json")
-        if os.path.isfile(stale):
-            os.remove(stale)
-            removed.append(level_id)
-            print("removed stale manifest %s" % stale)
+    try:
+        with tempfile.TemporaryDirectory(prefix=".manifests_stage_", dir=str(target_dir.parent)) as tmp:
+            staging_dir = Path(tmp)
+            for step, (meta, builder) in enumerate(discovered, start=1):
+                name = meta["folder_name"]
+                if progress_cb:
+                    progress_cb(step, total, name, "indexing")
+                manifest, _stats = builder(meta, root)
+                _write_manifest(manifest, manifests_dir=staging_dir)
+                indexed.append(
+                    {
+                        "level_id": meta["level_id"],
+                        "folder_name": name,
+                        "units": len(manifest["units"]),
+                        "audio": len(manifest["audio"]),
+                        "video": len(manifest["video"]),
+                    }
+                )
+                if progress_cb:
+                    progress_cb(step, total, name, "done")
+
+            removed = _commit_staged_manifests(staging_dir, target_dir, present)
+            for entry in indexed:
+                out_path = target_dir / (entry["level_id"] + ".json")
+                print(
+                    "wrote %s  (units=%d, audio=%d, video=%d)"
+                    % (out_path, entry["units"], entry["audio"], entry["video"])
+                )
+    except Exception:
+        _reset_current_root(prev_root)
+        raise
 
     # A changed library must not keep PDF handles / rasters from the old one.
     pdf_renderer.clear_cache()

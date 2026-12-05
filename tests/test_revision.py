@@ -322,3 +322,87 @@ with TestClient(app) as client:
     assert client.get(url).json()['strokes'] == s_a
 """
         subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+    def test_failed_reindex_preserves_previous_library(self):
+        lib_a = self.folder / "lib_a"
+        lib_b = self.folder / "lib_b"
+        lib_c = self.folder / "lib_c"
+        for lib, name_tag in ((lib_a, "LIB_A"), (lib_b, "LIB_B"), (lib_c, "LIB_C")):
+            p5 = lib / "05. Intermediate Plus"
+            p5.mkdir(parents=True)
+            with pymupdf.open() as doc:
+                doc.new_page().insert_text((50, 50), f"{name_tag} INTPLUS")
+                doc.save(p5 / "Student's Book.pdf")
+            if lib in (lib_a, lib_b):
+                p6 = lib / "06. Upper-Intermediate"
+                p6.mkdir(parents=True)
+                if lib == lib_a:
+                    with pymupdf.open() as doc:
+                        doc.new_page().insert_text((50, 50), f"{name_tag} UPPINT")
+                        doc.save(p6 / "Student's Book.pdf")
+                else:
+                    # Corrupt PDF on the second level to simulate mid-scan failure
+                    (p6 / "Student's Book.pdf").write_bytes(b"not a valid pdf file")
+
+        data_dir = self.folder / "app_data"
+        data_dir.mkdir()
+        env = dict(
+            os.environ,
+            EF_DATA_DIR=str(data_dir),
+            EF_STATE_DB=str(data_dir / "state.db"),
+        )
+        code = f"""
+import json, time
+from pathlib import Path
+from fastapi.testclient import TestClient
+from src.server import app
+
+lib_a = r'{lib_a}'
+lib_b = r'{lib_b}'
+lib_c = r'{lib_c}'
+manifests_dir = Path(r'{data_dir}') / 'manifests'
+
+def wait_done(cli):
+    for _ in range(80):
+        st = cli.get('/api/setup/status').json()
+        if not st['indexing']:
+            return st
+        time.sleep(0.05)
+    raise AssertionError('indexing timeout')
+
+with TestClient(app) as cli:
+    assert cli.post('/api/setup/index', json={{'source_root': lib_a}}).status_code == 202
+    st_a = wait_done(cli)
+    assert st_a['last_error'] is None, st_a
+    assert st_a['manifest_count'] == 2
+    assert Path(st_a['source_root']) == Path(lib_a)
+    m5_before = (manifests_dir / '05_intermediate_plus.json').read_bytes()
+    m6_before = (manifests_dir / '06_upper_intermediate.json').read_bytes()
+
+    # Save SQLite annotation on library A
+    stroke = [{{'tool': 'pen', 'color': '#3b82f6', 'width': 6, 'points': [[0.2, 0.2]]}}]
+    assert cli.put('/api/annotations/05_intermediate_plus/sb/1', json={{'strokes': stroke}}).status_code == 200
+
+    # Switch to broken library B (level 2 fails mid-scan after level 1 staged)
+    assert cli.post('/api/setup/index', json={{'source_root': lib_b}}).status_code == 202
+    st_b = wait_done(cli)
+    assert st_b['last_error'], st_b
+    assert Path(st_b['source_root']) == Path(lib_a), st_b
+    assert st_b['library_epoch'] == st_a['library_epoch']
+    assert (manifests_dir / '05_intermediate_plus.json').read_bytes() == m5_before
+    assert (manifests_dir / '06_upper_intermediate.json').read_bytes() == m6_before
+    assert not [p for p in Path(r'{data_dir}').iterdir() if p.name.startswith('.manifests_stage_')]
+    # Previous library page render and SQLite annotations keep working cleanly
+    assert cli.get('/api/levels/05_intermediate_plus/books/sb/page/1').status_code == 200
+    assert cli.get('/api/annotations/05_intermediate_plus/sb/1').json()['strokes'] == stroke
+
+    # Switch to valid single-level library C -> commits atomically and removes stale 06
+    assert cli.post('/api/setup/index', json={{'source_root': lib_c}}).status_code == 202
+    st_c = wait_done(cli)
+    assert st_c['last_error'] is None, st_c
+    assert Path(st_c['source_root']) == Path(lib_c)
+    assert st_c['manifest_count'] == 1
+    assert not (manifests_dir / '06_upper_intermediate.json').exists()
+    assert cli.get('/api/annotations/05_intermediate_plus/sb/1').json()['strokes'] == stroke
+"""
+        subprocess.run([sys.executable, "-c", code], env=env, check=True)

@@ -1256,9 +1256,12 @@ def _run_index(root: Path, only_level_id: str | None = None) -> None:
         from . import indexer
     except ImportError:  # pragma: no cover - direct execution
         import indexer  # type: ignore
+    succeeded = False
     try:
         result = indexer.index_all_levels(root, progress_cb=_progress_cb,
                                           only_level_id=only_level_id)
+        set_source_root(root)
+        succeeded = True
         with _index_lock:
             _index_state["message"] = "Indexed %d level(s)." % len(result["indexed"])
     except Exception as exc:  # noqa: BLE001 - surface the reason to the UI
@@ -1266,14 +1269,16 @@ def _run_index(root: Path, only_level_id: str | None = None) -> None:
             _index_state["last_error"] = str(exc)
             _index_state["message"] = "Indexing failed: %s" % exc
     finally:
-        # Gate 7: never keep PDF handles / rasters from the library we just left.
-        try:
-            pdf_renderer.clear_cache()
-        except Exception:  # noqa: BLE001 - best effort
-            pass
-        _LEVEL_NAME_CACHE.clear()
+        if succeeded:
+            # Gate 7: never keep PDF handles / rasters from the library we just left.
+            try:
+                pdf_renderer.clear_cache()
+            except Exception:  # noqa: BLE001 - best effort
+                pass
+            _LEVEL_NAME_CACHE.clear()
         with _index_lock:
-            _index_state["epoch"] = int(_index_state.get("epoch", 1)) + 1
+            if succeeded:
+                _index_state["epoch"] = int(_index_state.get("epoch", 1)) + 1
             _index_state["indexing"] = False
 
 
@@ -1298,10 +1303,6 @@ def setup_index(body: SetupIndexBody, request: Request) -> dict:
         if _index_state["indexing"]:
             return {"started": False, "indexing": True,
                     "message": "Indexing is already running."}
-        set_source_root(actual_root)
-        # Gate 7: drop the old library's open documents + raster cache before
-        # the re-index starts (and again when it finishes, in _run_index).
-        pdf_renderer.clear_cache()
         _index_state.update(indexing=True, current=0, total=0, level="",
                             message="Starting...", last_error=None)
         threading.Thread(
