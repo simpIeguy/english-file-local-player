@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Annotation regression checks</title>
+<pre id="result">Running…</pre>
+<script type="module">
+import { PageAnnotations, TextBoxLayer } from "../web/overlay.js";
+import { setApiProfile } from "../web/api.js";
+
+const log = document.querySelector("#result");
+const passed = [];
+function check(ok, label) {
+  if (!ok) throw new Error(label);
+  passed.push(label);
+}
+function layer(Type, page = 1) {
+  return new Type(document.createElement("div"), {
+    levelId: "fixture", book: "sb", page, tool: "pen",
+    getColor: () => "red", getSize: () => "M", getMode: () => "text",
+  });
+}
+const requests = [];
+let failRead = false;
+let failWrite = false;
+let pauseWrite;
+window.fetch = async (url, opts) => {
+  const write = opts.method === "PUT";
+  requests.push({ url, profile: opts.headers.get("X-EF-Profile"), body: opts.body });
+  if (write && pauseWrite) await pauseWrite;
+  if (write ? failWrite : failRead) return new Response(null, {status: 503});
+  return Response.json({strokes: [], pins: [], textboxes: []});
+};
+try {
+  setApiProfile("first");
+  const a = layer(PageAnnotations);
+  check(!a._drawingActive(), "Drawing waits for the saved page");
+  await a.load();
+  check(a._drawingActive(), "Loaded page allows drawing");
+  const notes = layer(TextBoxLayer);
+  setApiProfile("second");
+  await notes.load();
+  check(requests.at(-1).profile === "first", "Notes keep their original profile");
+  let release;
+  pauseWrite = new Promise(done => { release = done; });
+  a.strokes = [{points:[[0.1,0.2]]}];
+  const one = a.save();
+  a.strokes = [{points:[[0.3,0.4]]}];
+  const two = a.save();
+  check(requests.filter(r => r.body).length === 1, "Second write waits for first");
+  release();
+  await Promise.all([one, two]);
+  check(requests.at(-1).profile === "first", "Queued write keeps its profile");
+  check(JSON.parse(requests.at(-1).body).strokes[0].points[0][0] === 0.3, "Newest snapshot is written last");
+  failWrite = true;
+  await a.save();
+  setApiProfile("first");
+  failWrite = false;
+  const revisited = layer(PageAnnotations);
+  await revisited.load();
+  check(revisited.strokes[0].points[0][0] === 0.3, "Failed write restored on revisit");
+  failRead = true;
+  const unavailable = layer(PageAnnotations, 2);
+  await unavailable.load();
+  const count = requests.length;
+  await unavailable.save();
+  check(!unavailable._drawingActive() && requests.length === count, "Failed read cannot erase annotations");
+  log.textContent = passed.map(label => "PASS " + label).join("\n");
+} catch (error) {
+  log.textContent = passed.join("\n") + "\nFAIL " + error.stack;
+}
+</script>

@@ -48,5 +48,16 @@ export function apiFetch(url, options = {}) {
   return window.fetch(url, opts);
 }
 
+// A page can outlive a profile switch while its edits are being saved.
+export function pageRequests(profile) {
+  return async (url, options = {}) => {
+    const headers = new Headers(options.headers);
+    headers.set("X-EF-Profile", profile);
+    const response = await apiFetch(url, { ...options, headers });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response;
+  };
+}
+
 /* Backwards-friendly alias: `apiFetch` is what all call sites use. */
 export default apiFetch;

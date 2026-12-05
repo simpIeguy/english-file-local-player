@@ -119,7 +119,7 @@
       <div id="workspace-panes">
         <section id="viewer">
           <div id="pages"></div>
-          <div id="viewer-status" class="muted"></div>
+          <div id="viewer-status" role="status" class="muted"></div>
         </section>
 
         <div id="split-handle" class="split-handle hidden" title="Drag to resize the split panes"></div>
@@ -186,6 +186,7 @@
         <div id="ab-head">
           <button id="ab-mini-play" class="icon-btn ab-mini-only" title="Play / Pause">▶</button>
           <div id="ab-title" class="muted">No track selected</div>
+          <button id="ab-repeat" aria-pressed="false" title="Repeat this recording">Repeat</button>
           <button id="audio-minimize" class="icon-btn" title="Minimize audio player">▾</button>
           <button id="audio-close" class="icon-btn" title="Stop &amp; close audio player">✕</button>
         </div>

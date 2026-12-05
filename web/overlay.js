@@ -1,6 +1,6 @@
 "use strict";
 
-import { apiFetch } from "./api.js";
+import { pageRequests, getApiProfile } from "./api.js";
 
 /* Per-page overlays.
  *
@@ -14,6 +14,10 @@ import { apiFetch } from "./api.js";
  * zoomed, resized or the sidebar is collapsed.  `--page-scale` (set per page
  * by app.js) keeps pins and text legible at every zoom level (bug 6).
  */
+
+// Serialize snapshots across visits to the same page in this tab.
+const strokeWrites = new Map();
+const unsavedStrokes = new Map();
 
 const VB = 1000;
 const PEN_WIDTH = { S: 3, M: 6, L: 10 };
@@ -32,6 +36,10 @@ function clamp(v, lo, hi) {
 export class PageAnnotations {
   constructor(host, opts) {
     this.host = host;
+    this.profile = getApiProfile();
+    this.request = pageRequests(this.profile);
+    this.onError = opts.onError || (() => {});
+    this.loaded = false;
     this.levelId = opts.levelId;
     this.book = opts.book;
     this.page = opts.page;
@@ -89,7 +97,7 @@ export class PageAnnotations {
   }
 
   _drawingActive() {
-    return this.drawingEnabled && DRAW_TOOLS.has(this.tool);
+    return this.loaded && this.drawingEnabled && DRAW_TOOLS.has(this.tool);
   }
 
   _applyDrawing() {
@@ -274,47 +282,69 @@ export class PageAnnotations {
     this._saveTimer = setTimeout(() => this.save(), 400);
   }
 
-  async save() {
-    if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
+  save(keepalive = false) {
+    if (!this.loaded) return;
+    if (this._saveTimer) clearTimeout(this._saveTimer);
+    this._saveTimer = null;
     this._dirtySave = false;
-    this.onDirty();
-    try {
-      await apiFetch(this._base(), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ strokes: this.strokes }),
-      });
-    } catch (e) { /* offline: ignore */ }
+    const url = this._base();
+    const key = this.profile + "|" + url;
+    const body = JSON.stringify({ strokes: this.strokes });
+    unsavedStrokes.set(key, body);
+    const send = async () => {
+      try {
+        await this.request(url, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body,
+          keepalive: keepalive && new Blob([body]).size < 60000,
+        });
+        if (unsavedStrokes.get(key) === body) unsavedStrokes.delete(key);
+      } catch {
+        this._dirtySave = true;
+        this.onError("Drawing could not be saved. Keep this tab open and revisit the page to retry.");
+      }
+    };
+    const previous = strokeWrites.get(key);
+    const write = previous ? previous.then(send) : send();
+    strokeWrites.set(key, write);
+    return write.finally(() => {
+      if (strokeWrites.get(key) === write) strokeWrites.delete(key);
+    });
   }
 
   flushSave() {
-    if (!this._saveTimer && !this._dirtySave) return;
-    if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
-    this._dirtySave = false;
-    apiFetch(this._base(), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ strokes: this.strokes }),
-      keepalive: true,
-    }).catch(() => {});
+    if (this._draw || this._erasing) this._onUp();
+    if (this._dirtySave) return this.save(true);
   }
 
   async load() {
+    const options = { signal: this._ac.signal };
+    const key = this.profile + "|" + this._base();
+    const loadPins = async () => {
+      try {
+        const response = await this.request(`/api/pins/${encodeURIComponent(this.levelId)}/${this.book}/${this.page}`, options);
+        const data = await response.json();
+        if (!this._destroyed) this.setPins(data.pins);
+      } catch {
+        if (!this._destroyed) this.onError("Could not load page markers. Reopen this page to retry.");
+      }
+    };
+    const pins = loadPins();
     try {
-      const [ann, pin] = await Promise.all([
-        apiFetch(this._base(), { signal: this._ac.signal }).then((r) => r.json()),
-        apiFetch(`/api/pins/${encodeURIComponent(this.levelId)}/${this.book}/${this.page}`, { signal: this._ac.signal }).then((r) => r.json()),
-      ]);
+      await strokeWrites.get(key);
       if (this._destroyed) return;
-      this.strokes = Array.isArray(ann.strokes) ? ann.strokes : [];
-      this.pins = Array.isArray(pin.pins) ? pin.pins : [];
-    } catch (e) {
+      const draft = unsavedStrokes.get(key);
+      const data = draft ? JSON.parse(draft) : await (await this.request(this._base(), options)).json();
       if (this._destroyed) return;
-      this.strokes = [];
-      this.pins = [];
+      if (!Array.isArray(data.strokes)) throw new Error("Invalid drawing");
+      this.strokes = data.strokes;
+      this.loaded = true;
+      this._renderStrokes();
+      this._applyDrawing();
+      if (draft) this.save();
+    } catch {
+      if (!this._destroyed) this.onError("Drawing unavailable. Reopen this page to load your annotations.");
     }
-    this._renderStrokes();
-    this._renderPins();
+    await pins;
   }
 
   undo() {
@@ -418,13 +448,13 @@ export class PageAnnotations {
 
   async _persistPin(pin) {
     try {
-      await apiFetch(`/api/pins/${pin.id}`, {
+      await this.request(`/api/pins/${pin.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ x: pin.x, y: pin.y }),
       });
       this.onDirty();
-    } catch (e) { /* offline: ignore */ }
+    } catch { this.onError("Change could not be saved. Check the connection and try again."); }
   }
 
   destroy() {
@@ -449,6 +479,10 @@ const TEXT_RATIO = { S: 0.0145, M: 0.0180, L: 0.0225 };
 export class TextBoxLayer {
   constructor(host, opts) {
     this.host = host;
+    this.profile = getApiProfile();
+    this.request = pageRequests(this.profile);
+    this.onError = opts.onError || (() => {});
+    this.loaded = false;
     this.levelId = opts.levelId;
     this.book = opts.book;
     this.page = opts.page;
@@ -475,12 +509,15 @@ export class TextBoxLayer {
 
   async load() {
     try {
-      const r = await apiFetch(this._base(), { signal: this._ac.signal }).then((x) => x.json());
+      const r = await this.request(this._base(), { signal: this._ac.signal }).then((x) => x.json());
       if (this._destroyed) return;
-      this.boxes = Array.isArray(r.textboxes) ? r.textboxes : [];
+      if (!Array.isArray(r.textboxes)) throw new Error("Invalid notes");
+      this.boxes = r.textboxes;
+      this.loaded = true;
     } catch (e) {
       if (this._destroyed) return;
-      this.boxes = [];
+      this.onError("Notes unavailable. Reopen this page to retry.");
+      return;
     }
     this._renderAll();
   }
@@ -597,6 +634,7 @@ export class TextBoxLayer {
   }
 
   beginCreate(x, y) {
+    if (!this.loaded) return;
     const box = {
       id: null,
       level_id: this.levelId,
@@ -664,7 +702,7 @@ export class TextBoxLayer {
     }
     try {
       if (item.id == null) {
-        const res = await apiFetch("/api/textboxes", {
+        const res = await this.request("/api/textboxes", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           keepalive: true,
@@ -677,14 +715,14 @@ export class TextBoxLayer {
         const created = await res.json();
         if (item._deleted) {
           if (created && created.id != null) {
-            apiFetch(`/api/textboxes/${created.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+            this.request(`/api/textboxes/${created.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
           }
           return;
         }
         item.id = created.id;
         item.el.dataset.id = created.id;
       } else {
-        await apiFetch(`/api/textboxes/${item.id}`, {
+        await this.request(`/api/textboxes/${item.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           keepalive: true,
@@ -692,13 +730,13 @@ export class TextBoxLayer {
         });
       }
       this.onDirty();
-    } catch (e) { /* offline: ignore */ }
+    } catch { this.onError("Change could not be saved. Check the connection and try again."); }
   }
 
   async _persistPosition(item) {
     if (item.id == null) return;
     try {
-      await apiFetch(`/api/textboxes/${item.id}`, {
+      await this.request(`/api/textboxes/${item.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ x: item.x, y: item.y, text: item.text || "", color: item.color, font_size: item.font_size }),
@@ -713,7 +751,7 @@ export class TextBoxLayer {
     item.el.remove();
     this.boxes = this.boxes.filter((b) => b !== item);
     if (item.id != null) {
-      try { await apiFetch(`/api/textboxes/${item.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
+      try { await this.request(`/api/textboxes/${item.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
       this.onDirty();
     } else if (!keepSilent) {
       this.onDirty();
@@ -725,12 +763,13 @@ export class TextBoxLayer {
     if (this.editing) { this.editing = null; }
     const had = this.boxes.length > 0;
     for (const b of this.boxes) {
+      b._deleted = true;
       if (b.ta) { const ta = b.ta; b.ta = null; ta.remove(); }
       b.el.remove();
     }
     this.boxes = [];
     if (had) {
-      try { await apiFetch(this._base(), { method: "DELETE" }); } catch (e) { /* ignore */ }
+      try { await this.request(this._base(), { method: "DELETE" }); } catch (e) { /* ignore */ }
       this.onDirty();
     }
     return had;

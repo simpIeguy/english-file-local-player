@@ -560,6 +560,20 @@ body.col-resizing #viewer, body.col-resizing #split-pane { pointer-events: none;
 .card .label .unit.file-badge {
   color: var(--accent); border-color: var(--accent);
 }
+.card.audio-card {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  padding: 8px;
+  margin: 0;
+}
+.card.audio-card.is-playing { border-left-color: var(--accent); }
+.card.audio-card .unit { border: 0; padding: 0 3px 0 0; }
+:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+#ab-repeat { padding: 2px 6px; font-size: 12px; }
+#audio-bar.minimized #ab-repeat { display: none; }
 .card.audio-card.is-playing {
   border-color: var(--accent);
   background: rgba(37, 99, 235, 0.14);

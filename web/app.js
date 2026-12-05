@@ -169,7 +169,7 @@ const state = {
   size: "M",
   sidebarCollapsed: false,
   sidebarW: 360,
-  drawVisible: true,
+  drawVisible: false,
   splitActive: false,
   splitBook: "tg",
   splitPage: 1,
@@ -381,6 +381,7 @@ function loadLocal() {
       }
     }
   } catch (e) { /* ignore corrupt storage */ }
+  if (!state.drawVisible) state.tool = "cursor";
   setApiProfile(state.profileId);
 }
 
@@ -419,6 +420,15 @@ async function loadLevel(levelId) {
   if (!res.ok) { status(`Could not load level ${levelId} (HTTP ${res.status}).`); return; }
   const data = await res.json();
   if (seq !== levelLoadSeq) return;
+  cancelPin();
+  if (manifest && manifest.level_id !== data.level_id) {
+    el.abAudio.pause();
+    el.abAudio.removeAttribute("src");
+    el.abAudio.load();
+    activeAudioId = null;
+    hasTrack = false;
+    setAudioBar(false);
+  }
   manifest = data;
   state.levelId = manifest.level_id;
 
@@ -959,6 +969,7 @@ function renderPages() {
     wrap.appendChild(img);
 
     const anno = new PageAnnotations(wrap, {
+      onError: status,
       levelId: state.levelId, book: state.book, page, tool: state.tool,
       color: state.color, size: state.size,
       getMode: () => (pendingPin ? "pin" : state.tool),
@@ -971,6 +982,7 @@ function renderPages() {
     annos.push(anno);
 
     const tlayer = new TextBoxLayer(wrap, {
+      onError: status,
       levelId: state.levelId, book: state.book, page,
       getColor: () => state.color,
       getSize: () => state.size,
@@ -1078,6 +1090,7 @@ function syncToolCursor() {
 }
 
 function setTool(tool) {
+  if (tool !== "cursor" && !state.drawVisible) setDrawVisible(true);
   state.tool = tool;
   for (const a of annos) a.setTool(tool);
   el.viewer.classList.toggle("text-mode", tool === "text");
@@ -1121,9 +1134,11 @@ async function onPinActivate(pin, event) {
   if (pin.media_type === "audio") {
     const a = audioById.get(pin.media_id);
     if (a) playAudio(a);
+    else status("This recording is missing from the index. Check the library and scan it again.");
   } else {
     const v = videoById.get(pin.media_id);
     if (v) openVideo(v);
+    else status("This video is missing from the index. Check the library and scan it again.");
   }
 }
 
@@ -1194,7 +1209,13 @@ function clearNavHistory() {
 
 async function onPinDelete(pin) {
   if (!window.confirm(`Delete pin "${pin.label || pin.media_id}"?`)) return;
-  try { await apiFetch(`/api/pins/${pin.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
+  try {
+    const res = await apiFetch("/api/pins/" + pin.id, { method: "DELETE" });
+    if (!res.ok) throw new Error();
+  } catch {
+    status("Could not delete the marker. Check the connection and try again.");
+    return;
+  }
   for (const a of annos) a.removePin(pin.id);
   status("Pin deleted.");
 }
@@ -1231,18 +1252,18 @@ async function placePin(x, y, wrap, anno) {
   syncToolButtons();
   if (!pending) return;
   try {
-    const res = await apiFetch("/api/pins", {
+    const res = await anno.request("/api/pins", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        level_id: state.levelId, book: state.book, page, x, y,
+        level_id: anno.levelId, book: anno.book, page, x, y,
         media_type: pending.media_type, media_id: pending.media_id, label: pending.label,
       }),
     });
-    if (!res.ok) return;
+    if (!res.ok) throw new Error();
     anno.addPin(await res.json());
     status(`Pin [${pending.label}] placed.`);
-  } catch (e) { /* ignore */ }
+  } catch { status("Could not save this marker. Check the connection and try again."); }
 }
 
 /* -------------------------------------------------------------------- text */
@@ -1299,7 +1320,15 @@ function syncActiveAudioCards() {
   }
 }
 
+function setRepeatTrack(enabled) {
+  el.abAudio.loop = enabled;
+  const button = $("ab-repeat");
+  button.classList.toggle("active", enabled);
+  button.setAttribute("aria-pressed", String(enabled));
+}
+
 function playAudio(audio) {
+  setRepeatTrack(false);
   activeAudioId = audio.id;
   el.abTitle.textContent = audio.unit_id ? `${audio.label} · ${audio.unit_id}` : (audio.label || audio.id);
   el.abAudio.src = mediaUrl(audio.rel_path);
@@ -1493,7 +1522,7 @@ function renderAudioPanel() {
     const play = document.createElement("button");
     play.className = "mini play-btn";
     play.title = "Play track";
-    play.setAttribute("aria-label", "Play track");
+    play.setAttribute("aria-label", "Play track " + (a.label || a.id));
     play.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 2.5 13 8 4 13.5Z" fill="currentColor"/></svg>';
     on(play, "click", () => playAudio(a));
     btns.appendChild(play);
@@ -1515,7 +1544,9 @@ function renderAudioPanel() {
       details.appendChild(summary);
       const body = document.createElement("div");
       body.className = "text-body transcript-body";
-      body.innerHTML = formatTranscriptHtml(a.transcript);
+      details.addEventListener("toggle", () => {
+        if (details.open && !body.hasChildNodes()) body.innerHTML = formatTranscriptHtml(a.transcript);
+      });
       details.appendChild(body);
       card.appendChild(details);
     }
@@ -2765,6 +2796,7 @@ async function jumpToBookmark(b) {
   if (!b || !b.level_id) return;
   clearNavHistory();
   if (b.level_id !== state.levelId) {
+    flushPendingSaves();
     if (b.book) state.book = b.book;
     state.levelId = b.level_id;
     el.levelSelect.value = b.level_id;
@@ -2892,6 +2924,7 @@ async function deleteProfileFromUI(p) {
 async function switchProfile(profileId, name) {
   const target = String(profileId || "default");
   if (target === state.profileId) { closeProfiles(); return; }
+  flushPendingSaves();
   clearNavHistory();
   state.profileId = target;
   state.profileName = name || target;
@@ -2992,6 +3025,7 @@ function toggleFullscreen() {
 /* -------------------------------------------------------------- draw panel */
 function setDrawVisible(visible) {
   state.drawVisible = !!visible;
+  if (!visible && state.tool !== "cursor") setTool("cursor");
   applyDrawVisibility();
   saveLocal();
 }
@@ -2999,6 +3033,7 @@ function setDrawVisible(visible) {
 function applyDrawVisibility() {
   el.drawToolbar.classList.toggle("hidden", !state.drawVisible);
   el.drawToggle.classList.toggle("active", state.drawVisible);
+  el.drawToggle.setAttribute("aria-pressed", String(state.drawVisible));
   document.body.classList.toggle("draw-hidden", !state.drawVisible);
 }
 
@@ -3209,9 +3244,18 @@ function wireEvents() {
   on(el.undoBtn, "click", undoLast);
   on(el.backBtn, "click", goBack);
   on(el.clearBtn, "click", async () => {
-    if (!window.confirm("Clear all drawings and text on this page?")) return;
-    for (const a of annos) { a.clear(); await a.save(); }
-    for (const t of textLayers) { await t.clearAll(); }
+    const drawings = annos.slice();
+    const notes = textLayers.slice();
+    if (![...drawings, ...notes].every(layer => layer.loaded)) {
+      status("Wait for the annotations to load before clearing the page.");
+      return;
+    }
+    const scope = drawings.length > 1 ? "both visible pages" : "this page";
+    if (!window.confirm("Clear all drawings and text on " + scope + "?")) return;
+    await Promise.all([
+      ...drawings.filter(layer => layer.clear()).map(layer => layer.save()),
+      ...notes.map(layer => layer.clearAll()),
+    ]);
   });
 
   document.querySelectorAll(".tabs button").forEach((btn) => {
@@ -3231,6 +3275,12 @@ function wireEvents() {
       el.abAudio.playbackRate = state.audioRate;
       document.querySelectorAll("#audio-bar .ab-controls button[data-rate]").forEach((b) => b.classList.toggle("active", b === btn));
     });
+  });
+  on($("ab-repeat"), "click", () => setRepeatTrack(!el.abAudio.loop));
+  on(el.abAudio, "error", () => {
+    if (hasTrack && el.abAudio.hasAttribute("src")) {
+      status("Could not play this recording. Check that the audio file exists, then scan the library again.");
+    }
   });
   on(el.abBack, "click", () => { el.abAudio.currentTime = Math.max(0, el.abAudio.currentTime - 5); });
   on(el.abFwd, "click", () => { el.abAudio.currentTime = el.abAudio.currentTime + 5; });
@@ -3382,6 +3432,7 @@ function onKeyDown(e) {
     return;
   }
 
+  if (document.querySelector(".modal:not(.hidden)")) return;
   if (editableTarget(e.target)) return;   // bug 4: never steal keys while typing
 
   if (e.key === "?" && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -3450,6 +3501,7 @@ async function init() {
   el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
   if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
   el.drawToggle.classList.toggle("active", state.drawVisible);
+  el.drawToggle.setAttribute("aria-pressed", String(state.drawVisible));
   el.splitToggle.classList.toggle("active", state.splitActive);
   el.splitHandle.classList.toggle("hidden", !state.splitActive);
   el.viewer.classList.toggle("text-mode", state.tool === "text");
