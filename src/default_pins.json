@@ -3455,6 +3455,13 @@
           "media_type": "jump",
           "media_id": "p_133",
           "label": "↪ p.132"
+        },
+        {
+          "x": 0.0951,
+          "y": 0.843,
+          "media_type": "audio",
+          "media_id": "sb_1.20",
+          "label": "1.20"
         }
       ],
       "13": [
@@ -4264,6 +4271,13 @@
           "media_type": "jump",
           "media_id": "p_115",
           "label": "↪ p.114"
+        },
+        {
+          "x": 0.4993,
+          "y": 0.1747,
+          "media_type": "video",
+          "media_id": "ef5e_elem_4c_3__pronunciation",
+          "label": "4C · 3 Pronunciation"
         }
       ],
       "38": [
@@ -4631,6 +4645,13 @@
           "media_type": "audio",
           "media_id": "sb_6.14",
           "label": "6.14"
+        },
+        {
+          "x": 0.0904,
+          "y": 0.197,
+          "media_type": "audio",
+          "media_id": "sb_6.10",
+          "label": "6.10"
         }
       ],
       "52": [
@@ -4721,6 +4742,13 @@
           "media_type": "jump",
           "media_id": "p_121",
           "label": "↪ p.120"
+        },
+        {
+          "x": 0.4755,
+          "y": 0.0884,
+          "media_type": "video",
+          "media_id": "ef5e_elem_6c_4_pronunciation",
+          "label": "6C · 4 Pronunciation"
         }
       ],
       "57": [
@@ -5122,8 +5150,8 @@
           "label": "↪ p.146"
         },
         {
-          "x": 0.5989,
-          "y": 0.4533,
+          "x": 0.0993,
+          "y": 0.4611,
           "media_type": "video",
           "media_id": "ef5e_elem_8c_3_vocabulary",
           "label": "8C · 3 Vocabulary"
@@ -5141,6 +5169,13 @@
           "media_type": "audio",
           "media_id": "sb_8.19",
           "label": "8.19"
+        },
+        {
+          "x": 0.5987,
+          "y": 0.4526,
+          "media_type": "video",
+          "media_id": "ef5e_elem_8c_6_listening",
+          "label": "8C · 6 Listening"
         }
       ],
       "73": [
@@ -6878,6 +6913,60 @@
           "media_type": "jump",
           "media_id": "p_81",
           "label": "↪ p.80"
+        }
+      ],
+      "24": [
+        {
+          "x": 0.0786,
+          "y": 0.3826,
+          "media_type": "video",
+          "media_id": "ef5e_elem_rc_1and2_video",
+          "label": "Revise & Check · 1&2"
+        }
+      ],
+      "40": [
+        {
+          "x": 0.0764,
+          "y": 0.497,
+          "media_type": "video",
+          "media_id": "ef5e_elem_rc_3and4_video",
+          "label": "Revise & Check · 3&4"
+        }
+      ],
+      "56": [
+        {
+          "x": 0.0788,
+          "y": 0.4511,
+          "media_type": "video",
+          "media_id": "ef5e_elem_rc_5and6_video",
+          "label": "Revise & Check · 5&6"
+        }
+      ],
+      "72": [
+        {
+          "x": 0.0787,
+          "y": 0.42,
+          "media_type": "video",
+          "media_id": "ef5e_elem_rc_7and8_video",
+          "label": "Revise & Check · 7&8"
+        }
+      ],
+      "88": [
+        {
+          "x": 0.077,
+          "y": 0.3878,
+          "media_type": "video",
+          "media_id": "ef5e_elem_rc_9and10_video",
+          "label": "Revise & Check · 9&10"
+        }
+      ],
+      "104": [
+        {
+          "x": 0.4566,
+          "y": 0.3478,
+          "media_type": "video",
+          "media_id": "ef5e_elem_rc_11and12_video",
+          "label": "Revise & Check · 11&12"
         }
       ]
     }

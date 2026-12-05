@@ -630,16 +630,36 @@ def seed_default_pins(level_id, path=None, force=False,
     return inserted
 
 
-def _apply_pin_upgrade(conn, profile_id, level_id, added):
-    """Insert only newly shipped identities, preserving deliberate deletions."""
+def _apply_pin_upgrade(conn, profile_id, level_id, upgrade):
+    """Apply shipped additions and correct positions untouched by the reader."""
     level = load_default_pins().get(level_id, {})
-    return sum(
+    inserted = sum(
         _insert_pin_row(conn, profile_id, level_id, book, int(page), pin)
-        for book, pages in added.items()
+        for book, pages in upgrade["added"].items()
         for page, media_ids in pages.items()
         for pin in level.get(book, {}).get(page, ())
         if pin["media_id"] in media_ids
     )
+    for move in upgrade.get("relocated", []):
+        book, page = move["book"], move["page"]
+        identity = (move["media_type"], move["media_id"])
+        existing = [
+            pin for pin in list_pins(level_id, book, page, profile_id)
+            if (pin["media_type"], pin["media_id"]) == identity
+        ]
+        if len(existing) != 1:
+            continue
+        pin = existing[0]
+        original = next(
+            (default for default in level[book][str(page)]
+             if (default["media_type"], default["media_id"]) == identity),
+            None,
+        )
+        if (original and pin["label"] == original.get("label")
+                and [pin["x"], pin["y"]] == move["old_position"]):
+            conn.execute("UPDATE pins SET x=?, y=? WHERE id=?",
+                         (original["x"], original["y"], pin["id"]))
+    return inserted
 
 
 def ensure_default_pins(level_id, profile_id: str = DEFAULT_PROFILE_ID) -> int:
@@ -647,10 +667,9 @@ def ensure_default_pins(level_id, profile_id: str = DEFAULT_PROFILE_ID) -> int:
 
     Gate 14E: the flag is now a *content hash*
     (``seeded_default_pins_hash:<profile_id>:<level_id>``).  When the shipped
-    JSON changed — e.g. the v1.3 update adds the ``jump`` pins — the additive
-    seeder runs again and inserts only the ``(book, page, media_type,
-    media_id)`` rows that are still missing.  Existing pins (including the
-    user's own) are never duplicated or overwritten.  Safe on every request.
+    JSON changes, a matching upgrade record applies its new markers and
+    corrects recorded positions that still match the old defaults. Other
+    revisions use the legacy additive seeder.
     """
     profile_id = _norm_profile(profile_id)
     current = _level_pins_hash(level_id)
@@ -666,7 +685,7 @@ def ensure_default_pins(level_id, profile_id: str = DEFAULT_PROFILE_ID) -> int:
             if upgrade and (previous, current) == (upgrade["from"], upgrade["to"]):
                 conn = _conn()
                 with conn:
-                    inserted = _apply_pin_upgrade(conn, profile_id, level_id, upgrade["added"])
+                    inserted = _apply_pin_upgrade(conn, profile_id, level_id, upgrade)
                     conn.execute("UPDATE meta SET value=? WHERE key=?", (current, key))
                 return inserted
         inserted = seed_default_pins(level_id, profile_id=profile_id, force=True)

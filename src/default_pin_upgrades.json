@@ -231,5 +231,58 @@
         ]
       }
     }
+  },
+  "02_elementary": {
+    "from": "d47b50517a10bd4e",
+    "to": "ff024495cb994df5",
+    "added": {
+      "sb": {
+        "12": [
+          "sb_1.20"
+        ],
+        "51": [
+          "sb_6.10"
+        ],
+        "37": [
+          "ef5e_elem_4c_3__pronunciation"
+        ],
+        "54": [
+          "ef5e_elem_6c_4_pronunciation"
+        ],
+        "70": [
+          "ef5e_elem_8c_6_listening"
+        ],
+        "24": [
+          "ef5e_elem_rc_1and2_video"
+        ],
+        "40": [
+          "ef5e_elem_rc_3and4_video"
+        ],
+        "56": [
+          "ef5e_elem_rc_5and6_video"
+        ],
+        "72": [
+          "ef5e_elem_rc_7and8_video"
+        ],
+        "88": [
+          "ef5e_elem_rc_9and10_video"
+        ],
+        "104": [
+          "ef5e_elem_rc_11and12_video"
+        ]
+      }
+    },
+    "relocated": [
+      {
+        "book": "sb",
+        "page": 70,
+        "media_type": "video",
+        "media_id": "ef5e_elem_8c_3_vocabulary",
+        "old_position": [
+          0.5989,
+          0.4533
+        ]
+      }
+    ]
   }
 }
