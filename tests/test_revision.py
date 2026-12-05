@@ -1,5 +1,6 @@
 """Regression tests using generated data inside the project workspace."""
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 import pymupdf
 
-from src import json_files, pdf_renderer
+from src import db, json_files, pdf_renderer
 
 
 class RevisionTests(unittest.TestCase):
@@ -69,3 +70,19 @@ with TestClient(app) as client:
     assert client.get(url).json()['strokes'] == strokes
 """
         subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+    def test_interrupted_legacy_migration_rolls_back_ddl(self):
+        path = self.folder / "legacy.db"
+        conn = sqlite3.connect(path)
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE book_state(level_id, book, last_page, page_offset)")
+        conn.execute("INSERT INTO book_state VALUES ('fixture', 'sb', 8, 2)")
+        conn.commit()
+        with patch.object(db, "_INDEXES", "CREATE INDEX broken ON absent_table(x);"):
+            with self.assertRaises(sqlite3.OperationalError):
+                db.init_db(conn)
+        self.assertEqual(conn.execute("SELECT * FROM book_state").fetchall(),
+                         [("fixture", "sb", 8, 2)])
+        db.init_db(conn)
+        self.assertEqual(conn.execute("SELECT profile_id, last_page FROM book_state").fetchone(),
+                         ("default", 8))

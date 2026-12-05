@@ -177,7 +177,8 @@ def _rebuild_table(conn: sqlite3.Connection, table: str, columns_sql: str,
     hard-codes ``profile_id = 'default'`` when needed.
     """
     legacy = table + "_legacy_v12"
-    conn.execute("DROP TABLE IF EXISTS %s" % legacy)
+    # An unexpected legacy table may be the only copy of user data.
+    # Let ALTER fail in that case and roll back the transaction.
     conn.execute("ALTER TABLE %s RENAME TO %s" % (table, legacy))
     conn.execute("CREATE TABLE %s (%s)" % (table, columns_sql))
     conn.execute(
@@ -249,11 +250,15 @@ def init_db(conn: sqlite3.Connection | None = None) -> sqlite3.Connection:
     deleted: old tables are rebuilt and copied with ``profile_id = 'default'``.
     """
     conn = conn if conn is not None else _conn()
-    conn.executescript(_SCHEMA)
-    _ensure_default_profile(conn)
-    steps = _migrate_profile_columns(conn)
-    conn.executescript(_INDEXES)
-    conn.commit()
+    # executescript commits pending work implicitly. Keep DDL, copied rows and
+    # indexes inside one explicit transaction, including on an existing DB.
+    with conn:
+        conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
+        _ensure_default_profile(conn)
+        steps = _migrate_profile_columns(conn)
+        for statement in _INDEXES.split(";"):
+            if statement.strip():
+                conn.execute(statement)
     if steps and _CONN is conn:
         # Only surface migration details for the live database.
         for step in steps:
