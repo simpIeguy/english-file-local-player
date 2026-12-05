@@ -164,8 +164,8 @@ def is_local_client(request: Request) -> bool:
 def get_profile_id(request: Request) -> str:
     """Active profile for a request: ``X-EF-Profile`` header or ``?profile=``.
 
-    Unknown/missing values silently fall back to the ``default`` profile, so a
-    stale browser cannot break the app after a profile was deleted.
+    Reads tolerate stale profile selections. Writes with an explicit deleted
+    profile must never modify the default profile.
     """
     raw = ""
     try:
@@ -177,7 +177,10 @@ def get_profile_id(request: Request) -> str:
     raw = str(raw).strip()
     if not raw:
         return db.DEFAULT_PROFILE_ID
-    return db.ensure_profile(raw)
+    profile = db.ensure_profile(raw)
+    if profile != raw and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        raise HTTPException(status_code=409, detail="Profile no longer exists. Select a profile.")
+    return profile
 
 
 _ADMIN_TOKENS: set[str] = set()
@@ -1290,5 +1293,5 @@ def media(rel_path: str) -> FileResponse:
     return FileResponse(
         path,
         media_type=MEDIA_TYPES[ext],
-        headers={"Cache-Control": "no-store" if book == "tg" else "private, max-age=3600"},
+        headers={"Cache-Control": "private, max-age=3600"},
     )
