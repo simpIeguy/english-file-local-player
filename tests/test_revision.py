@@ -225,3 +225,100 @@ assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
                 }
                 self.assertEqual(current, expected[scenario])
                 self.assertEqual(db.ensure_default_pins(level, profile), 0)
+
+    def test_upper_levels_pin_upgrades_preserve_user_edits(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        self.enterContext(patch.object(db, "_CONN", conn))
+        db.init_db(conn)
+
+        expectations = {
+            "05_intermediate_plus": ("sb", 76, 44, "sb_7.16"),
+            "06_upper_intermediate": ("sb", 45, 47, "sb_4.11"),
+            "07_advanced": ("sb", 44, 48, "sb_4.11"),
+            "08_advanced_plus": ("sb", 44, 21, "sb_4.9"),
+        }
+        upgrades = json_files.read_index(db.DEFAULT_PIN_UPGRADES_PATH)
+        defaults = db.load_default_pins()
+
+        for level, (book, page, expected_count, keep_id) in expectations.items():
+            with self.subTest(level=level):
+                upgrade = upgrades[level]
+                self.assertEqual(db._level_pins_hash(level), upgrade["to"])
+                profile = db.create_profile(level)["id"]
+                db.ensure_default_pins(level, profile)
+                keep_pin = next(p for p in db.list_pins(level, book, page, profile) if p["media_id"] == keep_id)
+                moved = db.update_pin(keep_pin["id"], 0.91, 0.92, profile)
+                added_ids = {mid for ids in upgrade["added"][book].values() for mid in ids}
+                deleted_page = next(int(pg) for pg, ids in upgrade["added"][book].items() if ids)
+                deleted_id = upgrade["added"][book][str(deleted_page)][0]
+
+                with conn:
+                    for added_page, ids in upgrade["added"][book].items():
+                        conn.executemany(
+                            "DELETE FROM pins WHERE level_id=? AND book=? AND page=? AND media_id=? AND profile_id=?",
+                            [(level, book, int(added_page), mid, profile) for mid in ids],
+                        )
+                db.set_meta(db._pins_hash_key(level, profile), upgrade["from"])
+
+                inserted = db.ensure_default_pins(level, profile)
+                self.assertEqual(inserted, expected_count)
+                self.assertEqual(db.ensure_default_pins(level, profile), 0)
+                self.assertIn(moved, db.list_pins(level, book, page, profile))
+                upgraded_ids = {
+                    p["media_id"]
+                    for pg in upgrade["added"][book]
+                    for p in db.list_pins(level, book, int(pg), profile)
+                }
+                self.assertTrue(added_ids.issubset(upgraded_ids))
+
+                # Also verify restore_default_pins recovers an explicitly deleted pin
+                target = next(p for p in db.list_pins(level, book, deleted_page, profile) if p["media_id"] == deleted_id)
+                db.delete_pin(target["id"], profile)
+                restored = db.restore_default_pins(level, book, deleted_page, profile_id=profile)
+                self.assertIn(deleted_id, {p["media_id"] for p in restored})
+                self.assertGreaterEqual(len(defaults[level][book][str(deleted_page)]), 1)
+
+    def test_annotations_optimistic_concurrency_conflict(self):
+        env = dict(os.environ, EF_SOURCE_ROOT=str(self.folder), EF_DATA_DIR=str(self.folder),
+                   EF_STATE_DB=str(self.folder / "conflict.db"))
+        json_files.write_json(self.folder / "manifests" / "fixture.json", {"level_id": "fixture"})
+        code = """
+from fastapi.testclient import TestClient
+from src.server import app
+with TestClient(app) as client:
+    url = '/api/annotations/fixture/sb/3'
+    init = client.get(url)
+    assert init.status_code == 200
+    r0 = init.json()['revision']
+    assert init.json()['strokes'] == []
+
+    # Device A saves from r0 -> 200 with new revision r1
+    s_a = [{'tool': 'pen', 'color': '#3b82f6', 'width': 6, 'points': [[0.1, 0.1], [0.2, 0.2]]}]
+    put_a = client.put(url, json={'strokes': s_a, 'base_revision': r0})
+    assert put_a.status_code == 200, put_a.text
+    r1 = put_a.json()['revision']
+    assert r1 != r0
+
+    # Device B attempts save from stale r0 -> 409 annotation_conflict with server state
+    s_b = [{'tool': 'pen', 'color': '#ef4444', 'width': 6, 'points': [[0.5, 0.5], [0.6, 0.6]]}]
+    put_b = client.put(url, json={'strokes': s_b, 'base_revision': r0})
+    assert put_b.status_code == 409, put_b.text
+    detail = put_b.json()['detail']
+    assert detail['code'] == 'annotation_conflict'
+    assert detail['server_strokes'] == s_a
+    assert detail['server_revision'] == r1
+    assert client.get(url).json()['strokes'] == s_a
+
+    # Explicit resolution using r1 succeeds -> 200
+    put_res = client.put(url, json={'strokes': s_a + s_b, 'base_revision': r1})
+    assert put_res.status_code == 200
+    assert len(client.get(url).json()['strokes']) == 2
+
+    # Legacy client without base_revision remains compatible
+    put_legacy = client.put(url, json={'strokes': s_a})
+    assert put_legacy.status_code == 200
+    assert client.get(url).json()['strokes'] == s_a
+"""
+        subprocess.run([sys.executable, "-c", code], env=env, check=True)

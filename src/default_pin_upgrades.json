@@ -334,5 +334,339 @@
         "label": "2B · 1 Listening Subtitles"
       }
     ]
+  },
+  "05_intermediate_plus": {
+    "from": "f2aad87f69d8422b",
+    "to": "9c6c1396ced71811",
+    "added": {
+      "sb": {
+        "18": [
+          "ef5e_intplus_ce1_lead_in",
+          "ef5e_intplus_ce1_part_1",
+          "ef5e_intplus_ce1_part_2",
+          "ef5e_intplus_ce1_part_3"
+        ],
+        "19": [
+          "ef5e_intplus_ce1_interview_extracts",
+          "ef5e_intplus_ce1_conversation",
+          "ef5e_intplus_ce1_conversation_extracts"
+        ],
+        "29": [
+          "ef5e_intplus_rc_1and2_video"
+        ],
+        "38": [
+          "ef5e_intplus_ce2_lead_in",
+          "ef5e_intplus_ce2_part_1",
+          "ef5e_intplus_ce2_part_2",
+          "ef5e_intplus_ce2_part_3"
+        ],
+        "39": [
+          "ef5e_intplus_ce2_interview_extracts",
+          "ef5e_intplus_ce2_conversation",
+          "ef5e_intplus_ce2_conversation_extracts"
+        ],
+        "49": [
+          "ef5e_intplus_rc_3and4_video"
+        ],
+        "58": [
+          "ef5e_intplus_ce3_lead_in",
+          "ef5e_intplus_ce3_part_1",
+          "ef5e_intplus_ce3_part_2",
+          "ef5e_intplus_ce3_part_3"
+        ],
+        "59": [
+          "ef5e_intplus_ce3_interview_extracts",
+          "ef5e_intplus_ce3_conversation",
+          "ef5e_intplus_ce3_conversation_extracts"
+        ],
+        "69": [
+          "ef5e_intplus_rc_5and6_video"
+        ],
+        "76": [
+          "sb_7.20"
+        ],
+        "78": [
+          "ef5e_intplus_ce4_lead_in",
+          "ef5e_intplus_ce4_part_1",
+          "ef5e_intplus_ce4_part_2",
+          "ef5e_intplus_ce4_part_3"
+        ],
+        "79": [
+          "ef5e_intplus_ce4_interview_extracts",
+          "ef5e_intplus_ce4_conversation",
+          "ef5e_intplus_ce4_conversation_extracts"
+        ],
+        "89": [
+          "ef5e_intplus_rc_7and8_video"
+        ],
+        "98": [
+          "ef5e_intplus_ce5_lead_in",
+          "ef5e_intplus_ce5_part_1",
+          "ef5e_intplus_ce5_part_2",
+          "ef5e_intplus_ce5_part_3"
+        ],
+        "99": [
+          "ef5e_intplus_ce5_interview_extracts",
+          "ef5e_intplus_ce5_conversation",
+          "ef5e_intplus_ce5_conversation_extracts"
+        ],
+        "109": [
+          "ef5e_intplus_rc_9and10_video"
+        ],
+        "173": [
+          "sb_8.3",
+          "sb_8.6",
+          "sb_8.7"
+        ]
+      }
+    }
+  },
+  "06_upper_intermediate": {
+    "from": "1626cb48639d2486",
+    "to": "21bd509ee55b6774",
+    "added": {
+      "sb": {
+        "18": [
+          "ef5e_uppint_ce1_lead_in",
+          "ef5e_uppint_ce1_part_1",
+          "ef5e_uppint_ce1_part_2",
+          "ef5e_uppint_ce1_part_3"
+        ],
+        "19": [
+          "ef5e_uppint_ce1_interview_extracts",
+          "ef5e_uppint_ce1_conversation",
+          "ef5e_uppint_ce1_conversation_extracts"
+        ],
+        "29": [
+          "ef5e_uppint_rc_1and2_video"
+        ],
+        "38": [
+          "ef5e_uppint_ce2_lead_in",
+          "ef5e_uppint_ce2_part_1",
+          "ef5e_uppint_ce2_part_2",
+          "ef5e_uppint_ce2_part_3"
+        ],
+        "39": [
+          "ef5e_uppint_ce2_interview_extracts",
+          "ef5e_uppint_ce2_conversation",
+          "ef5e_uppint_ce2_conversation_extracts"
+        ],
+        "45": [
+          "sb_4.10"
+        ],
+        "49": [
+          "ef5e_uppint_rc_3and4_video"
+        ],
+        "58": [
+          "ef5e_uppint_ce3_lead_in",
+          "ef5e_uppint_ce3_part_1",
+          "ef5e_uppint_ce3_part_2",
+          "ef5e_uppint_ce3_part_3"
+        ],
+        "59": [
+          "ef5e_uppint_ce3_interview_extracts",
+          "ef5e_uppint_ce3_conversation",
+          "ef5e_uppint_ce3_conversation_extracts"
+        ],
+        "69": [
+          "ef5e_uppint_rc_5and6_video"
+        ],
+        "74": [
+          "sb_7.10"
+        ],
+        "78": [
+          "ef5e_uppint_ce4_lead_in",
+          "ef5e_uppint_ce4_part_1_",
+          "ef5e_uppint_ce4_part_2",
+          "ef5e_uppint_ce4_part_3"
+        ],
+        "79": [
+          "ef5e_uppint_ce4_interview_extracts",
+          "ef5e_uppint_ce4_conversation",
+          "ef5e_uppint_ce4_conversation_extracts"
+        ],
+        "89": [
+          "ef5e_uppint_rc_7and8_video"
+        ],
+        "98": [
+          "ef5e_uppint_ce5_lead_in",
+          "ef5e_uppint_ce5_part_1",
+          "ef5e_uppint_ce5_part_2",
+          "ef5e_uppint_ce5_part_3"
+        ],
+        "99": [
+          "ef5e_uppint_ce5_interview_extracts",
+          "ef5e_uppint_ce5_conversation",
+          "ef5e_uppint_ce5_conversation_extracts"
+        ],
+        "109": [
+          "ef5e_uppint_rc_9and10_video"
+        ],
+        "162": [
+          "sb_2.1",
+          "sb_2.2",
+          "sb_2.3"
+        ],
+        "165": [
+          "sb_3.15",
+          "sb_3.16"
+        ]
+      }
+    }
+  },
+  "07_advanced": {
+    "from": "e04af1957254c07a",
+    "to": "bdf0006e0d7dd60a",
+    "added": {
+      "sb": {
+        "17": [
+          "ef5e_adv_ce1_lead_in",
+          "ef5e_adv_ce1_part_1",
+          "ef5e_adv_ce1_part_2",
+          "ef5e_adv_ce1_part_3"
+        ],
+        "18": [
+          "ef5e_adv_ce1_interview_extracts",
+          "ef5e_adv_ce1_conversation",
+          "ef5e_adv_ce1_conversation_extracts"
+        ],
+        "28": [
+          "ef5e_adv_rc_1and2_video"
+        ],
+        "37": [
+          "ef5e_adv_ce2_lead_in",
+          "ef5e_adv_ce2_part_1",
+          "ef5e_adv_ce2_part_2",
+          "ef5e_adv_ce2_part_3"
+        ],
+        "38": [
+          "ef5e_adv_ce2_interview_extracts",
+          "ef5e_adv_ce2_conversation",
+          "ef5e_adv_ce2_conversation_extracts"
+        ],
+        "44": [
+          "sb_4.10"
+        ],
+        "48": [
+          "ef5e_adv_rc_3and4_video"
+        ],
+        "51": [
+          "ef5e_adv_5a_6_vocabulary"
+        ],
+        "57": [
+          "ef5e_adv_ce3_lead_in",
+          "ef5e_adv_ce3_part_1",
+          "ef5e_adv_ce3_part_2",
+          "ef5e_adv_ce3_part_3"
+        ],
+        "58": [
+          "ef5e_adv_ce3_interview_extracts",
+          "ef5e_adv_ce3_conversation",
+          "ef5e_adv_ce3_conversation_extracts"
+        ],
+        "68": [
+          "ef5e_adv_rc_5and6_video"
+        ],
+        "77": [
+          "ef5e_adv_ce4_lead_in",
+          "ef5e_adv_ce4_part_1",
+          "ef5e_adv_ce4_part_2",
+          "ef5e_adv_ce4_part_3"
+        ],
+        "78": [
+          "ef5e_adv_ce4_interview_extracts",
+          "ef5e_adv_ce4_conversation",
+          "ef5e_adv_ce4_conversation_extracts"
+        ],
+        "84": [
+          "ef5e_adv_8b_2_vocabulary"
+        ],
+        "88": [
+          "ef5e_adv_rc_7and8_video"
+        ],
+        "97": [
+          "ef5e_adv_ce5_lead_in",
+          "ef5e_adv_ce5_part_1",
+          "ef5e_adv_ce5_part_2",
+          "ef5e_adv_ce5_part_3"
+        ],
+        "98": [
+          "ef5e_adv_ce5_interview_extracts",
+          "ef5e_adv_ce5_conversation",
+          "ef5e_adv_ce5_conversation_extracts"
+        ],
+        "108": [
+          "ef5e_adv_rc_9and10_video"
+        ],
+        "174": [
+          "sb_3.10"
+        ],
+        "175": [
+          "sb_4.5",
+          "sb_4.6"
+        ],
+        "177": [
+          "sb_5.10"
+        ],
+        "180": [
+          "sb_9.10"
+        ]
+      }
+    }
+  },
+  "08_advanced_plus": {
+    "from": "99a8f39b13a0c3a6",
+    "to": "fa59ad1766fdaaee",
+    "added": {
+      "sb": {
+        "44": [
+          "sb_4.10"
+        ],
+        "149": [
+          "sb_1.3"
+        ],
+        "154": [
+          "sb_2.13"
+        ],
+        "155": [
+          "sb_3.10",
+          "sb_3.9"
+        ],
+        "156": [
+          "sb_3.11"
+        ],
+        "158": [
+          "sb_4.13",
+          "sb_4.11",
+          "sb_4.14",
+          "sb_4.12"
+        ],
+        "160": [
+          "sb_5.2",
+          "sb_5.1"
+        ],
+        "161": [
+          "sb_6.2"
+        ],
+        "162": [
+          "sb_6.3"
+        ],
+        "163": [
+          "sb_6.12",
+          "sb_6.13"
+        ],
+        "164": [
+          "sb_6.14",
+          "sb_6.15"
+        ],
+        "166": [
+          "sb_7.8",
+          "sb_7.7"
+        ],
+        "168": [
+          "sb_8.7"
+        ]
+      }
+    }
   }
 }

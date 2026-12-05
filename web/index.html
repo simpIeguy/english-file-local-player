@@ -118,6 +118,26 @@
 
       <div id="workspace-panes">
         <section id="viewer">
+          <div id="draft-banner" class="draft-banner hidden" role="region" aria-label="Unsaved drawing draft">
+            <div class="draft-banner-main">
+              <span id="draft-banner-text" class="draft-banner-text"></span>
+              <span id="draft-banner-legend" class="draft-banner-legend hidden">
+                <span class="draft-swatch draft-swatch-mine">My Draft</span>
+                <span class="draft-swatch draft-swatch-server">Server</span>
+              </span>
+            </div>
+            <div class="draft-banner-actions">
+              <div id="draft-compare-group" class="seg draft-compare-group" role="group" aria-label="Compare versions">
+                <button type="button" data-preview="both" class="active">Compare Both</button>
+                <button type="button" data-preview="draft">My Draft</button>
+                <button type="button" data-preview="server">Server</button>
+              </div>
+              <button type="button" id="draft-open-btn" class="primary hidden">Open Page</button>
+              <button type="button" id="draft-restore-btn" class="primary">Restore Draft</button>
+              <button type="button" id="draft-merge-btn" class="hidden">Keep Both</button>
+              <button type="button" id="draft-keep-server-btn">Discard Draft</button>
+            </div>
+          </div>
           <div id="pages"></div>
           <div id="viewer-status" role="status" class="muted"></div>
         </section>

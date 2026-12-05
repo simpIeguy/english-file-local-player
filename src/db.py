@@ -850,31 +850,77 @@ def set_page_offset(level_id, book, offset, profile_id: str = DEFAULT_PROFILE_ID
 # ---------------------------------------------------------------------------
 # annotations
 # ---------------------------------------------------------------------------
-def get_strokes(level_id, book, page, profile_id: str = DEFAULT_PROFILE_ID):
-    profile_id = _norm_profile(profile_id)
-    with _LOCK:
-        row = _conn().execute(
-            "SELECT strokes_json FROM annotations "
-            "WHERE profile_id=? AND level_id=? AND book=? AND page=?",
-            (profile_id, level_id, book, int(page)),
-        ).fetchone()
-    if row is None:
-        return []
-    data = json.loads(row["strokes_json"])
+class AnnotationConflictError(Exception):
+    """Raised when a stroke save is based on an outdated server revision."""
+
+    def __init__(self, server_strokes: list, server_revision: str, updated_at: str | None):
+        super().__init__("Annotation conflict")
+        self.server_strokes = server_strokes
+        self.server_revision = server_revision
+        self.updated_at = updated_at
+
+
+def _strokes_revision(payload: str) -> str:
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _parse_strokes_json(raw_json: str) -> list:
+    data = json.loads(raw_json)
     if not isinstance(data, list):
         raise ValueError("Invalid stored drawing")
     return data
 
 
-
-def set_strokes(level_id, book, page, strokes,
-                profile_id: str = DEFAULT_PROFILE_ID):
+def get_strokes_state(level_id, book, page, profile_id: str = DEFAULT_PROFILE_ID) -> dict:
     profile_id = _norm_profile(profile_id)
-    payload = json.dumps(
-        strokes if isinstance(strokes, list) else [], ensure_ascii=False
-    )
+    with _LOCK:
+        row = _conn().execute(
+            "SELECT strokes_json, updated_at FROM annotations "
+            "WHERE profile_id=? AND level_id=? AND book=? AND page=?",
+            (profile_id, level_id, book, int(page)),
+        ).fetchone()
+    if row is None:
+        return {"strokes": [], "revision": _strokes_revision("[]"), "updated_at": None}
+    raw_json = row["strokes_json"]
+    data = _parse_strokes_json(raw_json)
+    canonical = json.dumps(data, ensure_ascii=False)
+    return {
+        "strokes": data,
+        "revision": _strokes_revision(canonical),
+        "updated_at": row["updated_at"],
+    }
+
+
+def get_strokes(level_id, book, page, profile_id: str = DEFAULT_PROFILE_ID):
+    return get_strokes_state(level_id, book, page, profile_id=profile_id)["strokes"]
+
+
+def set_strokes_state(level_id, book, page, strokes,
+                      profile_id: str = DEFAULT_PROFILE_ID,
+                      base_revision: str | None = None) -> dict:
+    profile_id = _norm_profile(profile_id)
+    clean = strokes if isinstance(strokes, list) else []
+    payload = json.dumps(clean, ensure_ascii=False)
+    revision = _strokes_revision(payload)
+    now = _now()
     with _LOCK:
         conn = _conn()
+        if base_revision is not None:
+            row = conn.execute(
+                "SELECT strokes_json, updated_at FROM annotations "
+                "WHERE profile_id=? AND level_id=? AND book=? AND page=?",
+                (profile_id, level_id, book, int(page)),
+            ).fetchone()
+            if row is None:
+                cur_strokes = []
+                cur_rev = _strokes_revision("[]")
+                cur_updated = None
+            else:
+                cur_strokes = _parse_strokes_json(row["strokes_json"])
+                cur_rev = _strokes_revision(json.dumps(cur_strokes, ensure_ascii=False))
+                cur_updated = row["updated_at"]
+            if cur_rev != base_revision:
+                raise AnnotationConflictError(cur_strokes, cur_rev, cur_updated)
         conn.execute(
             """
             INSERT INTO annotations(profile_id, level_id, book, page, strokes_json, updated_at)
@@ -883,10 +929,19 @@ def set_strokes(level_id, book, page, strokes,
                 SET strokes_json = excluded.strokes_json,
                     updated_at = excluded.updated_at
             """,
-            (profile_id, level_id, book, int(page), payload, _now()),
+            (profile_id, level_id, book, int(page), payload, now),
         )
         conn.commit()
-    return len(strokes) if isinstance(strokes, list) else 0
+    return {"count": len(clean), "revision": revision, "updated_at": now}
+
+
+def set_strokes(level_id, book, page, strokes,
+                profile_id: str = DEFAULT_PROFILE_ID,
+                base_revision: str | None = None):
+    return set_strokes_state(
+        level_id, book, page, strokes,
+        profile_id=profile_id, base_revision=base_revision,
+    )["count"]
 
 
 # ---------------------------------------------------------------------------

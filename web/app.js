@@ -8,7 +8,7 @@
  * rasters, media and user state (SQLite) all come from the same FastAPI app.
  */
 
-import { PageAnnotations, TextBoxLayer } from "./overlay.js";
+import { PageAnnotations, TextBoxLayer, listLocalDrafts, removeLocalDraft } from "./overlay.js";
 import { apiFetch, getAdminToken, setAdminToken, setApiProfile } from "./api.js";
 
 const BASE_SCALE = { 1: 2.0, 2: 1.5 }; // fixed raster resolution at 100%
@@ -86,6 +86,14 @@ const el = {
   viewer: $("viewer"),
   pages: $("pages"),
   viewerStatus: $("viewer-status"),
+  draftBanner: $("draft-banner"),
+  draftBannerText: $("draft-banner-text"),
+  draftBannerLegend: $("draft-banner-legend"),
+  draftCompareGroup: $("draft-compare-group"),
+  draftOpenBtn: $("draft-open-btn"),
+  draftRestoreBtn: $("draft-restore-btn"),
+  draftMergeBtn: $("draft-merge-btn"),
+  draftKeepServerBtn: $("draft-keep-server-btn"),
   splitPane: $("split-pane"),
   splitBook: $("split-book"),
   splitPrev: $("split-prev"),
@@ -217,6 +225,8 @@ let bookPages = {};
 let annos = [];
 let textLayers = [];
 let activeAnno = null;
+const draftPrompts = new Map();
+let offPageDraft = null;
 let aspect = 0;
 let splitAspect = 0;
 let pendingPin = null;      // { media_type, media_id, label }
@@ -934,12 +944,108 @@ function setView(v) {
 }
 
 /* -------------------------------------------------------------- rendering */
+function currentLibraryKey() {
+  return String((state.setupInfo && state.setupInfo.source_root) || "local").trim() || "local";
+}
+
+function activeBannerPrompt() {
+  for (const a of annos) {
+    const p = draftPrompts.get(`${a.levelId}|${a.book}|${a.page}`);
+    if (p) return p;
+  }
+  return null;
+}
+
+function refreshOffPageDraft() {
+  if (draftPrompts.size > 0) {
+    offPageDraft = null;
+    renderDraftBanner();
+    return;
+  }
+  const visible = new Set(annos.map((a) => `${a.levelId}|${a.book}|${a.page}`));
+  const drafts = listLocalDrafts(currentLibraryKey(), state.profileId);
+  offPageDraft = drafts.find((d) => !visible.has(`${d.levelId}|${d.book}|${d.page}`)) || null;
+  renderDraftBanner();
+}
+
+function handleDraftPrompt(anno, info) {
+  if (!annos.includes(anno)) return;
+  const k = `${anno.levelId}|${anno.book}|${anno.page}`;
+  if (info) draftPrompts.set(k, info);
+  else draftPrompts.delete(k);
+  if (draftPrompts.size > 0) offPageDraft = null;
+  else refreshOffPageDraft();
+  renderDraftBanner();
+}
+
+function renderDraftBanner() {
+  if (!el.draftBanner) return;
+  const prompt = activeBannerPrompt();
+  const profLabel = state.profileName || state.profileId || "Default";
+  if (prompt) {
+    const dCount = (prompt.draftStrokes || []).length;
+    const sCount = (prompt.serverStrokes || []).length;
+    const isConflict = prompt.kind === "conflict";
+    const mode = prompt.anno._compareMode || "both";
+    el.draftBanner.classList.remove("hidden");
+    el.draftBanner.classList.toggle("is-conflict", isConflict);
+    el.draftBannerText.textContent = isConflict
+      ? `Conflict on ${prompt.book.toUpperCase()} p.${prompt.page} (${profLabel}): My Draft (${dCount}) vs Server (${sCount}). Compare and choose:`
+      : `Unsaved draft for ${prompt.book.toUpperCase()} p.${prompt.page} (${profLabel}): My Draft (${dCount}) vs Server (${sCount}).`;
+    if (el.draftBannerLegend) el.draftBannerLegend.classList.toggle("hidden", mode !== "both");
+    if (el.draftCompareGroup) {
+      el.draftCompareGroup.classList.remove("hidden");
+      el.draftCompareGroup.querySelectorAll("button[data-preview]").forEach((btn) => {
+        const key = btn.dataset.preview;
+        if (key === "draft") btn.textContent = `My Draft (${dCount})`;
+        else if (key === "server") btn.textContent = `Server (${sCount})`;
+        else btn.textContent = "Compare Both";
+        btn.classList.toggle("active", key === mode);
+      });
+    }
+    if (el.draftOpenBtn) el.draftOpenBtn.classList.add("hidden");
+    if (el.draftRestoreBtn) {
+      el.draftRestoreBtn.classList.remove("hidden");
+      el.draftRestoreBtn.textContent = isConflict ? "Keep My Draft" : "Restore Draft";
+    }
+    if (el.draftMergeBtn) {
+      el.draftMergeBtn.classList.toggle("hidden", !(isConflict || sCount > 0));
+      el.draftMergeBtn.textContent = "Keep Both";
+    }
+    if (el.draftKeepServerBtn) {
+      el.draftKeepServerBtn.classList.remove("hidden");
+      el.draftKeepServerBtn.textContent = (isConflict || sCount > 0) ? "Keep Server" : "Discard Draft";
+    }
+    return;
+  }
+  if (offPageDraft) {
+    const dCount = (offPageDraft.strokes || []).length;
+    el.draftBanner.classList.remove("hidden", "is-conflict");
+    el.draftBannerText.textContent = `Saved offline draft for ${String(offPageDraft.book || "").toUpperCase()} p.${offPageDraft.page} (${profLabel}): ${dCount} stroke(s).`;
+    if (el.draftBannerLegend) el.draftBannerLegend.classList.add("hidden");
+    if (el.draftCompareGroup) el.draftCompareGroup.classList.add("hidden");
+    if (el.draftOpenBtn) el.draftOpenBtn.classList.remove("hidden");
+    if (el.draftRestoreBtn) el.draftRestoreBtn.classList.add("hidden");
+    if (el.draftMergeBtn) el.draftMergeBtn.classList.add("hidden");
+    if (el.draftKeepServerBtn) {
+      el.draftKeepServerBtn.classList.remove("hidden");
+      el.draftKeepServerBtn.textContent = "Discard Draft";
+    }
+    return;
+  }
+  el.draftBanner.classList.add("hidden");
+  el.draftBanner.classList.remove("is-conflict");
+}
+
 function renderPages() {
   for (const a of annos) a.destroy();
   annos = [];
   for (const t of textLayers) t.destroy();
   textLayers = [];
   activeAnno = null;
+  draftPrompts.clear();
+  offPageDraft = null;
+  renderDraftBanner();
   // Gate 7: stop observing the page wraps we are about to destroy, then
   // re-arm once the new ones exist (avoids "ResizeObserver loop" errors).
   pageScaleObserver.disconnect();
@@ -974,6 +1080,8 @@ function renderPages() {
 
     const anno = new PageAnnotations(wrap, {
       onError: status,
+      libraryKey: currentLibraryKey(),
+      onDraftPrompt: (info) => handleDraftPrompt(anno, info),
       levelId: state.levelId, book: state.book, page, tool: state.tool,
       color: state.color, size: state.size,
       getMode: () => (pendingPin ? "pin" : state.tool),
@@ -999,7 +1107,7 @@ function renderPages() {
     on(wrap, "click", (e) => onPageClick(e, wrap, anno, tlayer));
     el.pages.appendChild(wrap);
 
-    anno.load();
+    anno.load().then(() => { if (annos.includes(anno)) refreshOffPageDraft(); });
     tlayer.load();
   }
 
@@ -3340,6 +3448,53 @@ function wireEvents() {
   on(document, "keydown", onKeyDown);
   on(window, "pagehide", flushPendingSaves);
   on(window, "resize", scheduleRelayout);
+
+  if (el.draftCompareGroup) {
+    el.draftCompareGroup.querySelectorAll("button[data-preview]").forEach((btn) => {
+      on(btn, "click", () => {
+        const prompt = activeBannerPrompt();
+        if (!prompt) return;
+        prompt.anno.previewDraftCompare(btn.dataset.preview);
+        renderDraftBanner();
+      });
+    });
+  }
+  on(el.draftOpenBtn, "click", async () => {
+    if (!offPageDraft) return;
+    const target = offPageDraft;
+    if (target.levelId && target.levelId !== state.levelId) {
+      el.levelSelect.value = target.levelId;
+      await loadLevel(target.levelId);
+    }
+    const bookChanged = target.book && target.book !== state.book && manifest && manifest.books && manifest.books[target.book];
+    if (bookChanged) {
+      state.book = target.book;
+      syncBookButtons();
+      updateCalibrateBtn();
+    }
+    gotoPage(target.page, true);
+    if (bookChanged) renderSidebar();
+  });
+  on(el.draftRestoreBtn, "click", async () => {
+    const prompt = activeBannerPrompt();
+    if (prompt) await prompt.anno.resolveDraft("draft");
+  });
+  on(el.draftMergeBtn, "click", async () => {
+    const prompt = activeBannerPrompt();
+    if (prompt) await prompt.anno.resolveDraft("merge");
+  });
+  on(el.draftKeepServerBtn, "click", async () => {
+    const prompt = activeBannerPrompt();
+    if (prompt) {
+      await prompt.anno.resolveDraft("server");
+      return;
+    }
+    if (offPageDraft) {
+      removeLocalDraft(offPageDraft.libraryKey, offPageDraft.profile, offPageDraft.levelId, offPageDraft.book, offPageDraft.page);
+      offPageDraft = null;
+      renderDraftBanner();
+    }
+  });
   // Gate 7: both viewers share one rAF-coalesced callback so resizing an
   // observed element can never re-enter the observer in the same frame.
   if (el.viewer) new ResizeObserver(scheduleRelayout).observe(el.viewer);

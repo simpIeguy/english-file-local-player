@@ -13459,6 +13459,59 @@
           "label": "↪ p.141"
         }
       ],
+      "18": [
+        {
+          "x": 0.0694,
+          "y": 0.1993,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce1_lead_in",
+          "label": "Colloquial English · CE1 · Lead In"
+        },
+        {
+          "x": 0.0932,
+          "y": 0.2955,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce1_part_1",
+          "label": "Colloquial English · CE1 · Part 1"
+        },
+        {
+          "x": 0.4703,
+          "y": 0.2955,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce1_part_2",
+          "label": "Colloquial English · CE1 · Part 2"
+        },
+        {
+          "x": 0.4704,
+          "y": 0.8023,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce1_part_3",
+          "label": "Colloquial English · CE1 · Part 3"
+        }
+      ],
+      "19": [
+        {
+          "x": 0.0977,
+          "y": 0.3085,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce1_interview_extracts",
+          "label": "Colloquial English · CE1 · Interview Extracts"
+        },
+        {
+          "x": 0.5498,
+          "y": 0.4457,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce1_conversation",
+          "label": "Colloquial English · CE1 · Conversation"
+        },
+        {
+          "x": 0.5493,
+          "y": 0.7281,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce1_conversation_extracts",
+          "label": "Colloquial English · CE1 · Conversation Extracts"
+        }
+      ],
       "20": [
         {
           "x": 0.4975,
@@ -13629,6 +13682,15 @@
           "label": "2B · 7 Listening"
         }
       ],
+      "29": [
+        {
+          "x": 0.502,
+          "y": 0.3392,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_rc_1and2_video",
+          "label": "Revise & Check · 1&2"
+        }
+      ],
       "30": [
         {
           "x": 0.4647,
@@ -13781,6 +13843,59 @@
           "label": "↪ p.145"
         }
       ],
+      "38": [
+        {
+          "x": 0.07,
+          "y": 0.1999,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce2_lead_in",
+          "label": "Colloquial English · CE2 · Lead In"
+        },
+        {
+          "x": 0.0931,
+          "y": 0.2954,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce2_part_1",
+          "label": "Colloquial English · CE2 · Part 1"
+        },
+        {
+          "x": 0.0933,
+          "y": 0.7699,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce2_part_2",
+          "label": "Colloquial English · CE2 · Part 2"
+        },
+        {
+          "x": 0.5939,
+          "y": 0.6525,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce2_part_3",
+          "label": "Colloquial English · CE2 · Part 3"
+        }
+      ],
+      "39": [
+        {
+          "x": 0.0977,
+          "y": 0.2797,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce2_interview_extracts",
+          "label": "Colloquial English · CE2 · Interview Extracts"
+        },
+        {
+          "x": 0.4945,
+          "y": 0.336,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce2_conversation",
+          "label": "Colloquial English · CE2 · Conversation"
+        },
+        {
+          "x": 0.4945,
+          "y": 0.688,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce2_conversation_extracts",
+          "label": "Colloquial English · CE2 · Conversation Extracts"
+        }
+      ],
       "40": [
         {
           "x": 0.0925,
@@ -13924,6 +14039,15 @@
           "media_type": "jump",
           "media_id": "p_123",
           "label": "↪ p.121"
+        }
+      ],
+      "49": [
+        {
+          "x": 0.5021,
+          "y": 0.4344,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_rc_3and4_video",
+          "label": "Revise & Check · 3&4"
         }
       ],
       "50": [
@@ -14106,6 +14230,59 @@
           "label": "↪ p.149"
         }
       ],
+      "58": [
+        {
+          "x": 0.0694,
+          "y": 0.1993,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce3_lead_in",
+          "label": "Colloquial English · CE3 · Lead In"
+        },
+        {
+          "x": 0.0932,
+          "y": 0.2955,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce3_part_1",
+          "label": "Colloquial English · CE3 · Part 1"
+        },
+        {
+          "x": 0.4703,
+          "y": 0.4946,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce3_part_2",
+          "label": "Colloquial English · CE3 · Part 2"
+        },
+        {
+          "x": 0.4704,
+          "y": 0.7928,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce3_part_3",
+          "label": "Colloquial English · CE3 · Part 3"
+        }
+      ],
+      "59": [
+        {
+          "x": 0.0977,
+          "y": 0.3085,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce3_interview_extracts",
+          "label": "Colloquial English · CE3 · Interview Extracts"
+        },
+        {
+          "x": 0.4949,
+          "y": 0.3227,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce3_conversation",
+          "label": "Colloquial English · CE3 · Conversation"
+        },
+        {
+          "x": 0.4948,
+          "y": 0.6783,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce3_conversation_extracts",
+          "label": "Colloquial English · CE3 · Conversation Extracts"
+        }
+      ],
       "60": [
         {
           "x": 0.3837,
@@ -14246,6 +14423,15 @@
           "label": "6B · 6 Listening"
         }
       ],
+      "69": [
+        {
+          "x": 0.0767,
+          "y": 0.4879,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_rc_5and6_video",
+          "label": "Revise & Check · 5&6"
+        }
+      ],
       "71": [
         {
           "x": 0.6211,
@@ -14371,6 +14557,66 @@
           "media_type": "video",
           "media_id": "ef5e_intplus_7b_6_listening_b",
           "label": "7B · 6 Listening B"
+        },
+        {
+          "x": 0.4609,
+          "y": 0.5551,
+          "media_type": "audio",
+          "media_id": "sb_7.20",
+          "label": "7.20"
+        }
+      ],
+      "78": [
+        {
+          "x": 0.0694,
+          "y": 0.1993,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce4_lead_in",
+          "label": "Colloquial English · CE4 · Lead In"
+        },
+        {
+          "x": 0.0932,
+          "y": 0.2955,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce4_part_1",
+          "label": "Colloquial English · CE4 · Part 1"
+        },
+        {
+          "x": 0.4703,
+          "y": 0.5256,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce4_part_2",
+          "label": "Colloquial English · CE4 · Part 2"
+        },
+        {
+          "x": 0.4704,
+          "y": 0.7805,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce4_part_3",
+          "label": "Colloquial English · CE4 · Part 3"
+        }
+      ],
+      "79": [
+        {
+          "x": 0.0977,
+          "y": 0.3085,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce4_interview_extracts",
+          "label": "Colloquial English · CE4 · Interview Extracts"
+        },
+        {
+          "x": 0.5497,
+          "y": 0.3363,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce4_conversation",
+          "label": "Colloquial English · CE4 · Conversation"
+        },
+        {
+          "x": 0.5492,
+          "y": 0.6584,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce4_conversation_extracts",
+          "label": "Colloquial English · CE4 · Conversation Extracts"
         }
       ],
       "80": [
@@ -14543,6 +14789,15 @@
           "label": "8B · 7 Listening B"
         }
       ],
+      "89": [
+        {
+          "x": 0.5021,
+          "y": 0.3867,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_rc_7and8_video",
+          "label": "Revise & Check · 7&8"
+        }
+      ],
       "91": [
         {
           "x": 0.5985,
@@ -14653,6 +14908,59 @@
           "media_type": "jump",
           "media_id": "p_130",
           "label": "↪ p.128"
+        }
+      ],
+      "98": [
+        {
+          "x": 0.0694,
+          "y": 0.1993,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce5_lead_in",
+          "label": "Colloquial English · CE5 · Lead In"
+        },
+        {
+          "x": 0.0932,
+          "y": 0.7041,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce5_part_1",
+          "label": "Colloquial English · CE5 · Part 1"
+        },
+        {
+          "x": 0.4705,
+          "y": 0.4905,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce5_part_2",
+          "label": "Colloquial English · CE5 · Part 2"
+        },
+        {
+          "x": 0.4704,
+          "y": 0.6933,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce5_part_3",
+          "label": "Colloquial English · CE5 · Part 3"
+        }
+      ],
+      "99": [
+        {
+          "x": 0.0978,
+          "y": 0.2955,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce5_interview_extracts",
+          "label": "Colloquial English · CE5 · Interview Extracts"
+        },
+        {
+          "x": 0.55,
+          "y": 0.3365,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce5_conversation",
+          "label": "Colloquial English · CE5 · Conversation"
+        },
+        {
+          "x": 0.5495,
+          "y": 0.7031,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_ce5_conversation_extracts",
+          "label": "Colloquial English · CE5 · Conversation Extracts"
         }
       ],
       "100": [
@@ -14791,6 +15099,15 @@
           "media_type": "jump",
           "media_id": "p_161",
           "label": "↪ p.159"
+        }
+      ],
+      "109": [
+        {
+          "x": 0.0768,
+          "y": 0.4234,
+          "media_type": "video",
+          "media_id": "ef5e_intplus_rc_9and10_video",
+          "label": "Revise & Check · 9&10"
         }
       ],
       "120": [
@@ -15694,6 +16011,27 @@
           "media_type": "jump",
           "media_id": "p_82",
           "label": "↪ p.80"
+        },
+        {
+          "x": 0.09,
+          "y": 0.4277,
+          "media_type": "audio",
+          "media_id": "sb_8.3",
+          "label": "8.3"
+        },
+        {
+          "x": 0.0872,
+          "y": 0.866,
+          "media_type": "audio",
+          "media_id": "sb_8.6",
+          "label": "8.6"
+        },
+        {
+          "x": 0.645,
+          "y": 0.9103,
+          "media_type": "audio",
+          "media_id": "sb_8.7",
+          "label": "8.7"
         }
       ]
     }
@@ -15873,6 +16211,59 @@
           "label": "1B · 6 Vocabulary"
         }
       ],
+      "18": [
+        {
+          "x": 0.0707,
+          "y": 0.1995,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce1_lead_in",
+          "label": "Colloquial English · CE1 · Lead In"
+        },
+        {
+          "x": 0.0944,
+          "y": 0.2921,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce1_part_1",
+          "label": "Colloquial English · CE1 · Part 1"
+        },
+        {
+          "x": 0.0945,
+          "y": 0.9494,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce1_part_2",
+          "label": "Colloquial English · CE1 · Part 2"
+        },
+        {
+          "x": 0.5194,
+          "y": 0.532,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce1_part_3",
+          "label": "Colloquial English · CE1 · Part 3"
+        }
+      ],
+      "19": [
+        {
+          "x": 0.099,
+          "y": 0.1536,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce1_interview_extracts",
+          "label": "Colloquial English · CE1 · Interview Extracts"
+        },
+        {
+          "x": 0.523,
+          "y": 0.3244,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce1_conversation",
+          "label": "Colloquial English · CE1 · Conversation"
+        },
+        {
+          "x": 0.5232,
+          "y": 0.7421,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce1_conversation_extracts",
+          "label": "Colloquial English · CE1 · Conversation Extracts"
+        }
+      ],
       "20": [
         {
           "x": 0.7152,
@@ -16011,6 +16402,15 @@
           "media_type": "audio",
           "media_id": "sb_2.20",
           "label": "2.20"
+        }
+      ],
+      "29": [
+        {
+          "x": 0.1011,
+          "y": 0.6587,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_rc_1and2_video",
+          "label": "Revise & Check · 1&2"
         }
       ],
       "30": [
@@ -16186,6 +16586,59 @@
           "label": "↪ p.121"
         }
       ],
+      "38": [
+        {
+          "x": 0.0707,
+          "y": 0.1995,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce2_lead_in",
+          "label": "Colloquial English · CE2 · Lead In"
+        },
+        {
+          "x": 0.0944,
+          "y": 0.2957,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce2_part_1",
+          "label": "Colloquial English · CE2 · Part 1"
+        },
+        {
+          "x": 0.0944,
+          "y": 0.5592,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce2_part_2",
+          "label": "Colloquial English · CE2 · Part 2"
+        },
+        {
+          "x": 0.0945,
+          "y": 0.8169,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce2_part_3",
+          "label": "Colloquial English · CE2 · Part 3"
+        }
+      ],
+      "39": [
+        {
+          "x": 0.099,
+          "y": 0.3755,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce2_interview_extracts",
+          "label": "Colloquial English · CE2 · Interview Extracts"
+        },
+        {
+          "x": 0.5242,
+          "y": 0.3322,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce2_conversation",
+          "label": "Colloquial English · CE2 · Conversation"
+        },
+        {
+          "x": 0.5231,
+          "y": 0.6437,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce2_conversation_extracts",
+          "label": "Colloquial English · CE2 · Conversation Extracts"
+        }
+      ],
       "40": [
         {
           "x": 0.7879,
@@ -16273,6 +16726,13 @@
           "media_type": "audio",
           "media_id": "sb_4.11",
           "label": "4.11"
+        },
+        {
+          "x": 0.4927,
+          "y": 0.5276,
+          "media_type": "audio",
+          "media_id": "sb_4.10",
+          "label": "4.10"
         }
       ],
       "47": [
@@ -16303,6 +16763,15 @@
           "media_type": "jump",
           "media_id": "p_117",
           "label": "↪ p.115"
+        }
+      ],
+      "49": [
+        {
+          "x": 0.553,
+          "y": 0.1845,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_rc_3and4_video",
+          "label": "Revise & Check · 3&4"
         }
       ],
       "50": [
@@ -16492,6 +16961,59 @@
           "label": "↪ p.149"
         }
       ],
+      "58": [
+        {
+          "x": 0.0707,
+          "y": 0.1995,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce3_lead_in",
+          "label": "Colloquial English · CE3 · Lead In"
+        },
+        {
+          "x": 0.0944,
+          "y": 0.2957,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce3_part_1",
+          "label": "Colloquial English · CE3 · Part 1"
+        },
+        {
+          "x": 0.5945,
+          "y": 0.2774,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce3_part_2",
+          "label": "Colloquial English · CE3 · Part 2"
+        },
+        {
+          "x": 0.5945,
+          "y": 0.462,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce3_part_3",
+          "label": "Colloquial English · CE3 · Part 3"
+        }
+      ],
+      "59": [
+        {
+          "x": 0.0991,
+          "y": 0.6084,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce3_interview_extracts",
+          "label": "Colloquial English · CE3 · Interview Extracts"
+        },
+        {
+          "x": 0.5232,
+          "y": 0.3244,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce3_conversation",
+          "label": "Colloquial English · CE3 · Conversation"
+        },
+        {
+          "x": 0.5232,
+          "y": 0.6417,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce3_conversation_extracts",
+          "label": "Colloquial English · CE3 · Conversation Extracts"
+        }
+      ],
       "60": [
         {
           "x": 0.59,
@@ -16651,6 +17173,15 @@
           "label": "6.18"
         }
       ],
+      "69": [
+        {
+          "x": 0.5972,
+          "y": 0.1845,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_rc_5and6_video",
+          "label": "Revise & Check · 5&6"
+        }
+      ],
       "70": [
         {
           "x": 0.59,
@@ -16776,6 +17307,13 @@
           "media_type": "audio",
           "media_id": "sb_7.8",
           "label": "7.8"
+        },
+        {
+          "x": 0.5371,
+          "y": 0.7886,
+          "media_type": "audio",
+          "media_id": "sb_7.10",
+          "label": "7.10"
         }
       ],
       "75": [
@@ -16845,6 +17383,59 @@
           "media_type": "jump",
           "media_id": "p_127",
           "label": "↪ p.125"
+        }
+      ],
+      "78": [
+        {
+          "x": 0.0707,
+          "y": 0.1995,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce4_lead_in",
+          "label": "Colloquial English · CE4 · Lead In"
+        },
+        {
+          "x": 0.0944,
+          "y": 0.2957,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce4_part_1_",
+          "label": "Colloquial English · CE4 · Part 1"
+        },
+        {
+          "x": 0.4986,
+          "y": 0.3861,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce4_part_2",
+          "label": "Colloquial English · CE4 · Part 2"
+        },
+        {
+          "x": 0.4986,
+          "y": 0.6997,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce4_part_3",
+          "label": "Colloquial English · CE4 · Part 3"
+        }
+      ],
+      "79": [
+        {
+          "x": 0.0991,
+          "y": 0.3601,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce4_interview_extracts",
+          "label": "Colloquial English · CE4 · Interview Extracts"
+        },
+        {
+          "x": 0.5441,
+          "y": 0.266,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce4_conversation",
+          "label": "Colloquial English · CE4 · Conversation"
+        },
+        {
+          "x": 0.544,
+          "y": 0.661,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce4_conversation_extracts",
+          "label": "Colloquial English · CE4 · Conversation Extracts"
         }
       ],
       "80": [
@@ -16994,6 +17585,15 @@
           "label": "8B · 6 Listening"
         }
       ],
+      "89": [
+        {
+          "x": 0.5972,
+          "y": 0.1845,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_rc_7and8_video",
+          "label": "Revise & Check · 7&8"
+        }
+      ],
       "90": [
         {
           "x": 0.5464,
@@ -17104,6 +17704,36 @@
           "label": "↪ p.127"
         }
       ],
+      "98": [
+        {
+          "x": 0.0707,
+          "y": 0.1995,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce5_lead_in",
+          "label": "Colloquial English · CE5 · Lead In"
+        },
+        {
+          "x": 0.0945,
+          "y": 0.4645,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce5_part_1",
+          "label": "Colloquial English · CE5 · Part 1"
+        },
+        {
+          "x": 0.4438,
+          "y": 0.479,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce5_part_2",
+          "label": "Colloquial English · CE5 · Part 2"
+        },
+        {
+          "x": 0.4438,
+          "y": 0.752,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce5_part_3",
+          "label": "Colloquial English · CE5 · Part 3"
+        }
+      ],
       "99": [
         {
           "x": 0.0938,
@@ -17111,6 +17741,27 @@
           "media_type": "audio",
           "media_id": "sb_9.18",
           "label": "9.18"
+        },
+        {
+          "x": 0.0991,
+          "y": 0.4713,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce5_interview_extracts",
+          "label": "Colloquial English · CE5 · Interview Extracts"
+        },
+        {
+          "x": 0.5723,
+          "y": 0.3322,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce5_conversation",
+          "label": "Colloquial English · CE5 · Conversation"
+        },
+        {
+          "x": 0.5706,
+          "y": 0.6156,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_ce5_conversation_extracts",
+          "label": "Colloquial English · CE5 · Conversation Extracts"
         }
       ],
       "100": [
@@ -17256,6 +17907,15 @@
           "media_type": "audio",
           "media_id": "sb_10.18",
           "label": "10.18"
+        }
+      ],
+      "109": [
+        {
+          "x": 0.6011,
+          "y": 0.5999,
+          "media_type": "video",
+          "media_id": "ef5e_uppint_rc_9and10_video",
+          "label": "Revise & Check · 9&10"
         }
       ],
       "121": [
@@ -17801,6 +18461,27 @@
           "media_type": "jump",
           "media_id": "p_20",
           "label": "↪ p.18"
+        },
+        {
+          "x": 0.0891,
+          "y": 0.5374,
+          "media_type": "audio",
+          "media_id": "sb_2.1",
+          "label": "2.1"
+        },
+        {
+          "x": 0.089,
+          "y": 0.9496,
+          "media_type": "audio",
+          "media_id": "sb_2.2",
+          "label": "2.2"
+        },
+        {
+          "x": 0.5109,
+          "y": 0.6186,
+          "media_type": "audio",
+          "media_id": "sb_2.3",
+          "label": "2.3"
         }
       ],
       "163": [
@@ -17884,6 +18565,20 @@
           "media_type": "jump",
           "media_id": "p_35",
           "label": "↪ p.33"
+        },
+        {
+          "x": 0.0912,
+          "y": 0.5591,
+          "media_type": "audio",
+          "media_id": "sb_3.15",
+          "label": "3.15"
+        },
+        {
+          "x": 0.0911,
+          "y": 0.9001,
+          "media_type": "audio",
+          "media_id": "sb_3.16",
+          "label": "3.16"
         }
       ],
       "166": [
@@ -18270,6 +18965,59 @@
           "label": "↪ p.12"
         }
       ],
+      "17": [
+        {
+          "x": 0.0655,
+          "y": 0.1981,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce1_lead_in",
+          "label": "Colloquial English · CE1 · Lead In"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.4795,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce1_part_1",
+          "label": "Colloquial English · CE1 · Part 1"
+        },
+        {
+          "x": 0.4699,
+          "y": 0.2948,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce1_part_2",
+          "label": "Colloquial English · CE1 · Part 2"
+        },
+        {
+          "x": 0.47,
+          "y": 0.5204,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce1_part_3",
+          "label": "Colloquial English · CE1 · Part 3"
+        }
+      ],
+      "18": [
+        {
+          "x": 0.0942,
+          "y": 0.202,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce1_interview_extracts",
+          "label": "Colloquial English · CE1 · Interview Extracts"
+        },
+        {
+          "x": 0.5713,
+          "y": 0.3377,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce1_conversation",
+          "label": "Colloquial English · CE1 · Conversation"
+        },
+        {
+          "x": 0.5703,
+          "y": 0.7155,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce1_conversation_extracts",
+          "label": "Colloquial English · CE1 · Conversation Extracts"
+        }
+      ],
       "19": [
         {
           "x": 0.0851,
@@ -18410,6 +19158,15 @@
           "label": "2B · 4 Listening B"
         }
       ],
+      "28": [
+        {
+          "x": 0.073,
+          "y": 0.6767,
+          "media_type": "video",
+          "media_id": "ef5e_adv_rc_1and2_video",
+          "label": "Revise & Check · 1&2"
+        }
+      ],
       "30": [
         {
           "x": 0.6217,
@@ -18525,6 +19282,59 @@
           "media_type": "jump",
           "media_id": "p_125",
           "label": "↪ p.124"
+        }
+      ],
+      "37": [
+        {
+          "x": 0.0655,
+          "y": 0.1981,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce2_lead_in",
+          "label": "Colloquial English · CE2 · Lead In"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.4948,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce2_part_1",
+          "label": "Colloquial English · CE2 · Part 1"
+        },
+        {
+          "x": 0.47,
+          "y": 0.388,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce2_part_2",
+          "label": "Colloquial English · CE2 · Part 2"
+        },
+        {
+          "x": 0.47,
+          "y": 0.6578,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce2_part_3",
+          "label": "Colloquial English · CE2 · Part 3"
+        }
+      ],
+      "38": [
+        {
+          "x": 0.0942,
+          "y": 0.354,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce2_interview_extracts",
+          "label": "Colloquial English · CE2 · Interview Extracts"
+        },
+        {
+          "x": 0.5225,
+          "y": 0.2957,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce2_conversation",
+          "label": "Colloquial English · CE2 · Conversation"
+        },
+        {
+          "x": 0.5227,
+          "y": 0.6675,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce2_conversation_extracts",
+          "label": "Colloquial English · CE2 · Conversation Extracts"
         }
       ],
       "39": [
@@ -18670,6 +19480,13 @@
           "media_type": "audio",
           "media_id": "sb_4.13",
           "label": "4.13"
+        },
+        {
+          "x": 0.5142,
+          "y": 0.0565,
+          "media_type": "audio",
+          "media_id": "sb_4.10",
+          "label": "4.10"
         }
       ],
       "46": [
@@ -18707,6 +19524,15 @@
           "media_type": "jump",
           "media_id": "p_115",
           "label": "↪ p.114"
+        }
+      ],
+      "48": [
+        {
+          "x": 0.0728,
+          "y": 0.6177,
+          "media_type": "video",
+          "media_id": "ef5e_adv_rc_3and4_video",
+          "label": "Revise & Check · 3&4"
         }
       ],
       "49": [
@@ -18769,6 +19595,13 @@
           "media_type": "video",
           "media_id": "ef5e_adv_5a_5_listening_b",
           "label": "5A · 5 Listening B"
+        },
+        {
+          "x": 0.5461,
+          "y": 0.6462,
+          "media_type": "video",
+          "media_id": "ef5e_adv_5a_6_vocabulary",
+          "label": "5A · 6 Vocabulary"
         }
       ],
       "52": [
@@ -18847,6 +19680,59 @@
           "media_type": "jump",
           "media_id": "p_129",
           "label": "↪ p.128"
+        }
+      ],
+      "57": [
+        {
+          "x": 0.0655,
+          "y": 0.1981,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce3_lead_in",
+          "label": "Colloquial English · CE3 · Lead In"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.3401,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce3_part_1",
+          "label": "Colloquial English · CE3 · Part 1"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.5781,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce3_part_2",
+          "label": "Colloquial English · CE3 · Part 2"
+        },
+        {
+          "x": 0.47,
+          "y": 0.7766,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce3_part_3",
+          "label": "Colloquial English · CE3 · Part 3"
+        }
+      ],
+      "58": [
+        {
+          "x": 0.0942,
+          "y": 0.6905,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce3_interview_extracts",
+          "label": "Colloquial English · CE3 · Interview Extracts"
+        },
+        {
+          "x": 0.5225,
+          "y": 0.2435,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce3_conversation",
+          "label": "Colloquial English · CE3 · Conversation"
+        },
+        {
+          "x": 0.5228,
+          "y": 0.6322,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce3_conversation_extracts",
+          "label": "Colloquial English · CE3 · Conversation Extracts"
         }
       ],
       "60": [
@@ -18989,6 +19875,15 @@
           "label": "6.7"
         }
       ],
+      "68": [
+        {
+          "x": 0.0729,
+          "y": 0.6324,
+          "media_type": "video",
+          "media_id": "ef5e_adv_rc_5and6_video",
+          "label": "Revise & Check · 5&6"
+        }
+      ],
       "69": [
         {
           "x": 0.0896,
@@ -19129,6 +20024,59 @@
           "label": "↪ p.132"
         }
       ],
+      "77": [
+        {
+          "x": 0.0655,
+          "y": 0.1981,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce4_lead_in",
+          "label": "Colloquial English · CE4 · Lead In"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.2949,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce4_part_1",
+          "label": "Colloquial English · CE4 · Part 1"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.7688,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce4_part_2",
+          "label": "Colloquial English · CE4 · Part 2"
+        },
+        {
+          "x": 0.4979,
+          "y": 0.8059,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce4_part_3",
+          "label": "Colloquial English · CE4 · Part 3"
+        }
+      ],
+      "78": [
+        {
+          "x": 0.0943,
+          "y": 0.4264,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce4_interview_extracts",
+          "label": "Colloquial English · CE4 · Interview Extracts"
+        },
+        {
+          "x": 0.6534,
+          "y": 0.3383,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce4_conversation",
+          "label": "Colloquial English · CE4 · Conversation"
+        },
+        {
+          "x": 0.6537,
+          "y": 0.6802,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce4_conversation_extracts",
+          "label": "Colloquial English · CE4 · Conversation Extracts"
+        }
+      ],
       "80": [
         {
           "x": 0.6224,
@@ -19205,6 +20153,13 @@
           "media_type": "jump",
           "media_id": "p_179",
           "label": "↪ p.178"
+        },
+        {
+          "x": 0.5992,
+          "y": 0.3391,
+          "media_type": "video",
+          "media_id": "ef5e_adv_8b_2_vocabulary",
+          "label": "8B · 2 Vocabulary"
         }
       ],
       "85": [
@@ -19286,6 +20241,15 @@
           "media_type": "audio",
           "media_id": "sb_8.14",
           "label": "8.14"
+        }
+      ],
+      "88": [
+        {
+          "x": 0.0729,
+          "y": 0.6324,
+          "media_type": "video",
+          "media_id": "ef5e_adv_rc_7and8_video",
+          "label": "Revise & Check · 7&8"
         }
       ],
       "90": [
@@ -19435,6 +20399,59 @@
           "label": "↪ p.136"
         }
       ],
+      "97": [
+        {
+          "x": 0.0656,
+          "y": 0.1981,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce5_lead_in",
+          "label": "Colloquial English · CE5 · Lead In"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.3518,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce5_part_1",
+          "label": "Colloquial English · CE5 · Part 1"
+        },
+        {
+          "x": 0.0896,
+          "y": 0.5934,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce5_part_2",
+          "label": "Colloquial English · CE5 · Part 2"
+        },
+        {
+          "x": 0.5184,
+          "y": 0.7712,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce5_part_3",
+          "label": "Colloquial English · CE5 · Part 3"
+        }
+      ],
+      "98": [
+        {
+          "x": 0.0942,
+          "y": 0.3232,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce5_interview_extracts",
+          "label": "Colloquial English · CE5 · Interview Extracts"
+        },
+        {
+          "x": 0.5703,
+          "y": 0.3226,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce5_conversation",
+          "label": "Colloquial English · CE5 · Conversation"
+        },
+        {
+          "x": 0.571,
+          "y": 0.6774,
+          "media_type": "video",
+          "media_id": "ef5e_adv_ce5_conversation_extracts",
+          "label": "Colloquial English · CE5 · Conversation Extracts"
+        }
+      ],
       "101": [
         {
           "x": 0.0851,
@@ -19548,6 +20565,15 @@
           "media_type": "video",
           "media_id": "ef5e_adv_10b_6_listening_b",
           "label": "10B · 6 Listening B"
+        }
+      ],
+      "108": [
+        {
+          "x": 0.0731,
+          "y": 0.662,
+          "media_type": "video",
+          "media_id": "ef5e_adv_rc_9and10_video",
+          "label": "Revise & Check · 9&10"
         }
       ],
       "114": [
@@ -19947,6 +20973,13 @@
           "media_type": "jump",
           "media_id": "p_33",
           "label": "↪ p.32"
+        },
+        {
+          "x": 0.0883,
+          "y": 0.9526,
+          "media_type": "audio",
+          "media_id": "sb_3.10",
+          "label": "3.10"
         }
       ],
       "175": [
@@ -19956,6 +20989,20 @@
           "media_type": "jump",
           "media_id": "p_43",
           "label": "↪ p.42"
+        },
+        {
+          "x": 0.0857,
+          "y": 0.9486,
+          "media_type": "audio",
+          "media_id": "sb_4.5",
+          "label": "4.5"
+        },
+        {
+          "x": 0.6154,
+          "y": 0.6103,
+          "media_type": "audio",
+          "media_id": "sb_4.6",
+          "label": "4.6"
         }
       ],
       "176": [
@@ -20016,6 +21063,13 @@
           "media_type": "jump",
           "media_id": "p_53",
           "label": "↪ p.52"
+        },
+        {
+          "x": 0.0851,
+          "y": 0.6363,
+          "media_type": "audio",
+          "media_id": "sb_5.10",
+          "label": "5.10"
         }
       ],
       "178": [
@@ -20106,6 +21160,13 @@
           "media_type": "jump",
           "media_id": "p_92",
           "label": "↪ p.91"
+        },
+        {
+          "x": 0.5416,
+          "y": 0.6049,
+          "media_type": "audio",
+          "media_id": "sb_9.10",
+          "label": "9.10"
         }
       ],
       "181": [
@@ -20745,6 +21806,13 @@
           "media_type": "jump",
           "media_id": "p_144",
           "label": "↪ p.143"
+        },
+        {
+          "x": 0.0867,
+          "y": 0.8866,
+          "media_type": "audio",
+          "media_id": "sb_4.10",
+          "label": "4.10"
         }
       ],
       "46": [
@@ -21786,6 +22854,13 @@
           "media_type": "jump",
           "media_id": "p_10",
           "label": "↪ p.9"
+        },
+        {
+          "x": 0.0837,
+          "y": 0.6823,
+          "media_type": "audio",
+          "media_id": "sb_1.3",
+          "label": "1.3"
         }
       ],
       "150": [
@@ -21843,6 +22918,29 @@
           "media_type": "jump",
           "media_id": "p_26",
           "label": "↪ p.25"
+        },
+        {
+          "x": 0.0876,
+          "y": 0.819,
+          "media_type": "audio",
+          "media_id": "sb_2.13",
+          "label": "2.13"
+        }
+      ],
+      "155": [
+        {
+          "x": 0.6157,
+          "y": 0.8034,
+          "media_type": "audio",
+          "media_id": "sb_3.10",
+          "label": "3.10"
+        },
+        {
+          "x": 0.083,
+          "y": 0.916,
+          "media_type": "audio",
+          "media_id": "sb_3.9",
+          "label": "3.9"
         }
       ],
       "156": [
@@ -21852,6 +22950,13 @@
           "media_type": "jump",
           "media_id": "p_34",
           "label": "↪ p.33"
+        },
+        {
+          "x": 0.0874,
+          "y": 0.8646,
+          "media_type": "audio",
+          "media_id": "sb_3.11",
+          "label": "3.11"
         }
       ],
       "157": [
@@ -21891,6 +22996,34 @@
           "media_type": "jump",
           "media_id": "p_46",
           "label": "↪ p.45"
+        },
+        {
+          "x": 0.5447,
+          "y": 0.8247,
+          "media_type": "audio",
+          "media_id": "sb_4.13",
+          "label": "4.13"
+        },
+        {
+          "x": 0.0876,
+          "y": 0.8594,
+          "media_type": "audio",
+          "media_id": "sb_4.11",
+          "label": "4.11"
+        },
+        {
+          "x": 0.5433,
+          "y": 0.8928,
+          "media_type": "audio",
+          "media_id": "sb_4.14",
+          "label": "4.14"
+        },
+        {
+          "x": 0.0859,
+          "y": 0.9273,
+          "media_type": "audio",
+          "media_id": "sb_4.12",
+          "label": "4.12"
         }
       ],
       "160": [
@@ -21900,6 +23033,29 @@
           "media_type": "jump",
           "media_id": "p_49",
           "label": "↪ p.48"
+        },
+        {
+          "x": 0.5442,
+          "y": 0.5019,
+          "media_type": "audio",
+          "media_id": "sb_5.2",
+          "label": "5.2"
+        },
+        {
+          "x": 0.088,
+          "y": 0.6098,
+          "media_type": "audio",
+          "media_id": "sb_5.1",
+          "label": "5.1"
+        }
+      ],
+      "161": [
+        {
+          "x": 0.0823,
+          "y": 0.777,
+          "media_type": "audio",
+          "media_id": "sb_6.2",
+          "label": "6.2"
         }
       ],
       "162": [
@@ -21909,6 +23065,29 @@
           "media_type": "jump",
           "media_id": "p_60",
           "label": "↪ p.59"
+        },
+        {
+          "x": 0.0875,
+          "y": 0.4126,
+          "media_type": "audio",
+          "media_id": "sb_6.3",
+          "label": "6.3"
+        }
+      ],
+      "163": [
+        {
+          "x": 0.0823,
+          "y": 0.6144,
+          "media_type": "audio",
+          "media_id": "sb_6.12",
+          "label": "6.12"
+        },
+        {
+          "x": 0.0832,
+          "y": 0.7866,
+          "media_type": "audio",
+          "media_id": "sb_6.13",
+          "label": "6.13"
         }
       ],
       "164": [
@@ -21918,6 +23097,20 @@
           "media_type": "jump",
           "media_id": "p_63",
           "label": "↪ p.62"
+        },
+        {
+          "x": 0.0882,
+          "y": 0.5622,
+          "media_type": "audio",
+          "media_id": "sb_6.14",
+          "label": "6.14"
+        },
+        {
+          "x": 0.4673,
+          "y": 0.6634,
+          "media_type": "audio",
+          "media_id": "sb_6.15",
+          "label": "6.15"
         }
       ],
       "165": [
@@ -21943,6 +23136,20 @@
           "media_type": "jump",
           "media_id": "p_70",
           "label": "↪ p.69"
+        },
+        {
+          "x": 0.5449,
+          "y": 0.5451,
+          "media_type": "audio",
+          "media_id": "sb_7.8",
+          "label": "7.8"
+        },
+        {
+          "x": 0.0875,
+          "y": 0.7146,
+          "media_type": "audio",
+          "media_id": "sb_7.7",
+          "label": "7.7"
         }
       ],
       "167": [
@@ -21968,6 +23175,13 @@
           "media_type": "jump",
           "media_id": "p_80",
           "label": "↪ p.79"
+        },
+        {
+          "x": 0.0881,
+          "y": 0.4169,
+          "media_type": "audio",
+          "media_id": "sb_8.7",
+          "label": "8.7"
         }
       ]
     }

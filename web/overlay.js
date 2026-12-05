@@ -18,6 +18,85 @@ import { pageRequests, getApiProfile } from "./api.js";
 // Serialize snapshots across visits to the same page in this tab.
 const strokeWrites = new Map();
 const unsavedStrokes = new Map();
+const DRAFT_PREFIX = "ef_anno_draft_v1::";
+
+function cloneStrokes(strokes) {
+  return Array.isArray(strokes) ? JSON.parse(JSON.stringify(strokes)) : [];
+}
+
+function strokesKeyJson(strokes) {
+  return JSON.stringify(Array.isArray(strokes) ? strokes : []);
+}
+
+export function mergeStrokes(serverStrokes, draftStrokes) {
+  const out = [];
+  const seen = new Set();
+  for (const list of [serverStrokes || [], draftStrokes || []]) {
+    for (const stroke of list) {
+      const sig = JSON.stringify(stroke);
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      out.push(JSON.parse(sig));
+    }
+  }
+  return out;
+}
+
+export function draftKey(libraryKey, profile, levelId, book, page) {
+  const lib = String(libraryKey || "local").trim() || "local";
+  const prof = String(profile || "default").trim() || "default";
+  return (
+    DRAFT_PREFIX +
+    [lib, prof, String(levelId || ""), String(book || ""), String(page || "")].map(encodeURIComponent).join("::")
+  );
+}
+
+export function readLocalDraft(libraryKey, profile, levelId, book, page) {
+  try {
+    const raw = localStorage.getItem(draftKey(libraryKey, profile, levelId, book, page));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.strokes)) return null;
+    return parsed;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function writeLocalDraft(record) {
+  try {
+    const key = draftKey(record.libraryKey, record.profile, record.levelId, record.book, record.page);
+    localStorage.setItem(key, JSON.stringify(record));
+  } catch (e) { /* ignore quota or private mode */ }
+}
+
+export function removeLocalDraft(libraryKey, profile, levelId, book, page) {
+  try {
+    localStorage.removeItem(draftKey(libraryKey, profile, levelId, book, page));
+  } catch (e) { /* ignore */ }
+}
+
+export function listLocalDrafts(libraryKey, profile) {
+  const out = [];
+  try {
+    const prefix =
+      DRAFT_PREFIX +
+      [String(libraryKey || "local").trim() || "local", String(profile || "default").trim() || "default"]
+        .map(encodeURIComponent)
+        .join("::") +
+      "::";
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.strokes)) out.push(parsed);
+    }
+  } catch (e) { /* ignore */ }
+  out.sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")));
+  return out;
+}
 
 const VB = 1000;
 const PEN_WIDTH = { S: 3, M: 6, L: 10 };
@@ -37,8 +116,10 @@ export class PageAnnotations {
   constructor(host, opts) {
     this.host = host;
     this.profile = getApiProfile();
+    this.libraryKey = String(opts.libraryKey || "local").trim() || "local";
     this.request = pageRequests(this.profile);
     this.onError = opts.onError || (() => {});
+    this.onDraftPrompt = opts.onDraftPrompt || (() => {});
     this.loaded = false;
     this.levelId = opts.levelId;
     this.book = opts.book;
@@ -55,6 +136,11 @@ export class PageAnnotations {
     this.onDirty = opts.onDirty || (() => {});
 
     this.strokes = [];
+    this._serverStrokes = [];
+    this._baseRevision = null;
+    this._serverRevision = null;
+    this._pendingPrompt = null;
+    this._compareMode = "both";
     this.pins = [];
     this._draw = null;
     this._live = null;
@@ -77,6 +163,10 @@ export class PageAnnotations {
     this.svg.setAttribute("preserveAspectRatio", "none");
     this.host.appendChild(this.svg);
 
+    this.svgCompare = document.createElementNS(SVG_NS, "g");
+    this.svgCompare.setAttribute("class", "annotation-compare");
+    this.svg.appendChild(this.svgCompare);
+
     this.svgStrokes = document.createElementNS(SVG_NS, "g");
     this.svg.appendChild(this.svgStrokes);
 
@@ -97,7 +187,7 @@ export class PageAnnotations {
   }
 
   _drawingActive() {
-    return this.loaded && this.drawingEnabled && DRAW_TOOLS.has(this.tool);
+    return this.loaded && this.drawingEnabled && !this._pendingPrompt && DRAW_TOOLS.has(this.tool);
   }
 
   _applyDrawing() {
@@ -159,7 +249,7 @@ export class PageAnnotations {
     return d.trim();
   }
 
-  _makePath(stroke) {
+  _makePath(stroke, overrideOpts = null) {
     if (!stroke || !Array.isArray(stroke.points) || !stroke.points.length) return null;
     const path = document.createElementNS(SVG_NS, "path");
     let points = stroke.points;
@@ -168,19 +258,71 @@ export class PageAnnotations {
     }
     path.setAttribute("d", this._d(points, stroke.tool));
     path.setAttribute("fill", "none");
-    path.setAttribute("stroke", stroke.color || "#3b82f6");
-    path.setAttribute("stroke-width", String(stroke.width || 6));
+    path.setAttribute("stroke", (overrideOpts && overrideOpts.color) || stroke.color || "#3b82f6");
+    path.setAttribute("stroke-width", String((overrideOpts && overrideOpts.width) || stroke.width || 6));
     path.setAttribute("stroke-linecap", "round");
     path.setAttribute("stroke-linejoin", "round");
-    path.setAttribute("opacity", stroke.tool === "highlighter" ? "0.35" : "0.95");
+    if (overrideOpts && overrideOpts.dash) path.setAttribute("stroke-dasharray", overrideOpts.dash);
+    path.setAttribute(
+      "opacity",
+      (overrideOpts && overrideOpts.opacity != null)
+        ? String(overrideOpts.opacity)
+        : (stroke.tool === "highlighter" ? "0.35" : "0.95")
+    );
     return path;
   }
 
+  _clearGroup(g) {
+    if (!g) return;
+    while (g.firstChild) g.removeChild(g.firstChild);
+  }
+
   _renderStrokes() {
-    while (this.svgStrokes.firstChild) this.svgStrokes.removeChild(this.svgStrokes.firstChild);
+    this._clearGroup(this.svgCompare);
+    this._clearGroup(this.svgStrokes);
+    if (this._pendingPrompt) {
+      this._renderComparison(this._compareMode);
+      return;
+    }
     for (const stroke of this.strokes) {
       const path = this._makePath(stroke);
       if (path) this.svgStrokes.appendChild(path);
+    }
+  }
+
+  _renderComparison(mode = "both") {
+    this._clearGroup(this.svgCompare);
+    this._clearGroup(this.svgStrokes);
+    const prompt = this._pendingPrompt;
+    if (!prompt) return;
+    const draft = prompt.draftStrokes || [];
+    const server = prompt.serverStrokes || [];
+    if (mode === "draft") {
+      for (const s of draft) { const p = this._makePath(s); if (p) this.svgStrokes.appendChild(p); }
+      return;
+    }
+    if (mode === "server") {
+      for (const s of server) { const p = this._makePath(s); if (p) this.svgStrokes.appendChild(p); }
+      return;
+    }
+    const serverSet = new Set(server.map((s) => JSON.stringify(s)));
+    const draftSet = new Set(draft.map((s) => JSON.stringify(s)));
+    for (const s of server) {
+      const sig = JSON.stringify(s);
+      if (!draftSet.has(sig)) {
+        const halo = this._makePath(s, { color: "#0284c7", width: (s.width || 6) + 6, dash: "12 6", opacity: 0.45 });
+        if (halo) this.svgCompare.appendChild(halo);
+      }
+      const p = this._makePath(s);
+      if (p) this.svgCompare.appendChild(p);
+    }
+    for (const s of draft) {
+      const sig = JSON.stringify(s);
+      if (serverSet.has(sig)) continue;
+      const halo = this._makePath(s, { color: "#f97316", width: (s.width || 6) + 6, opacity: 0.45 });
+      if (halo) this.svgStrokes.appendChild(halo);
+      const p = this._makePath(s);
+      if (p) this.svgStrokes.appendChild(p);
     }
   }
 
@@ -275,32 +417,161 @@ export class PageAnnotations {
     return `/api/annotations/${encodeURIComponent(this.levelId)}/${this.book}/${this.page}`;
   }
 
+  _persistLocalDraft() {
+    if (!this.loaded || this._pendingPrompt) return;
+    writeLocalDraft({
+      libraryKey: this.libraryKey,
+      profile: this.profile,
+      levelId: this.levelId,
+      book: this.book,
+      page: this.page,
+      strokes: cloneStrokes(this.strokes),
+      baseRevision: this._baseRevision,
+      savedAt: new Date().toISOString(),
+    });
+  }
+
   _scheduleSave() {
     this.onDirty();
     this._dirtySave = true;
+    this._persistLocalDraft();
     if (this._saveTimer) clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => this.save(), 400);
   }
 
+  _enterPrompt(kind, draftStrokes, serverStrokes, serverRevision, baseRevision, savedAt = null) {
+    this._dirtySave = false;
+    if (this._saveTimer) clearTimeout(this._saveTimer);
+    this._saveTimer = null;
+    this._serverStrokes = cloneStrokes(serverStrokes);
+    this._serverRevision = serverRevision;
+    this._baseRevision = serverRevision;
+    this._pendingPrompt = {
+      anno: this,
+      kind,
+      libraryKey: this.libraryKey,
+      profile: this.profile,
+      levelId: this.levelId,
+      book: this.book,
+      page: this.page,
+      draftStrokes: cloneStrokes(draftStrokes),
+      serverStrokes: cloneStrokes(serverStrokes),
+      serverRevision,
+      baseRevision,
+      savedAt: savedAt || new Date().toISOString(),
+    };
+    this._compareMode = kind === "conflict" ? "both" : "both";
+    this._renderStrokes();
+    this._applyDrawing();
+    if (!this._destroyed) this.onDraftPrompt(this._pendingPrompt);
+  }
+
+  previewDraftCompare(mode) {
+    if (!this._pendingPrompt) return;
+    this._compareMode = (mode === "draft" || mode === "server") ? mode : "both";
+    this._renderStrokes();
+  }
+
+  async resolveDraft(choice) {
+    const prompt = this._pendingPrompt;
+    if (!prompt) return;
+    if (choice === "server") {
+      this._pendingPrompt = null;
+      this.strokes = cloneStrokes(prompt.serverStrokes);
+      this._serverStrokes = cloneStrokes(prompt.serverStrokes);
+      this._serverRevision = prompt.serverRevision;
+      this._baseRevision = prompt.serverRevision;
+      this._dirtySave = false;
+      removeLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
+      unsavedStrokes.delete(this.profile + "|" + this._base());
+      this._renderStrokes();
+      this._applyDrawing();
+      this.onDraftPrompt(null);
+      return;
+    }
+    const nextStrokes = choice === "merge"
+      ? mergeStrokes(prompt.serverStrokes, prompt.draftStrokes)
+      : cloneStrokes(prompt.draftStrokes);
+    this._pendingPrompt = null;
+    this.strokes = nextStrokes;
+    this._baseRevision = prompt.serverRevision;
+    writeLocalDraft({
+      libraryKey: this.libraryKey,
+      profile: this.profile,
+      levelId: this.levelId,
+      book: this.book,
+      page: this.page,
+      strokes: cloneStrokes(nextStrokes),
+      baseRevision: this._baseRevision,
+      savedAt: new Date().toISOString(),
+    });
+    this._renderStrokes();
+    this._applyDrawing();
+    this.onDraftPrompt(null);
+    await this.save();
+  }
+
   save(keepalive = false) {
-    if (!this.loaded) return;
+    if (!this.loaded || this._pendingPrompt) return;
     if (this._saveTimer) clearTimeout(this._saveTimer);
     this._saveTimer = null;
     this._dirtySave = false;
     const url = this._base();
     const key = this.profile + "|" + url;
-    const body = JSON.stringify({ strokes: this.strokes });
-    unsavedStrokes.set(key, body);
+    const snapshot = cloneStrokes(this.strokes);
+    const snapshotJson = strokesKeyJson(snapshot);
+    const body = JSON.stringify({
+      strokes: snapshot,
+      base_revision: this._baseRevision,
+    });
+    const memPayload = JSON.stringify({
+      strokes: snapshot,
+      baseRevision: this._baseRevision,
+    });
+    unsavedStrokes.set(key, memPayload);
     const send = async () => {
       try {
-        await this.request(url, {
+        const res = await this.request(url, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body,
           keepalive: keepalive && new Blob([body]).size < 60000,
         });
-        if (unsavedStrokes.get(key) === body) unsavedStrokes.delete(key);
-      } catch {
+        let saved = null;
+        try { saved = await res.json(); } catch (e) { /* keepalive / empty */ }
+        if (saved && saved.revision) {
+          this._serverRevision = saved.revision;
+          this._baseRevision = saved.revision;
+          this._serverStrokes = cloneStrokes(snapshot);
+        }
+        if (unsavedStrokes.get(key) === memPayload) unsavedStrokes.delete(key);
+        const curDraft = readLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
+        if (curDraft && strokesKeyJson(curDraft.strokes) === snapshotJson) {
+          removeLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
+        }
+      } catch (err) {
+        const detail = err && err.payload && err.payload.detail;
+        if (err && err.status === 409 && detail && detail.code === "annotation_conflict") {
+          if (unsavedStrokes.get(key) === memPayload) unsavedStrokes.delete(key);
+          writeLocalDraft({
+            libraryKey: this.libraryKey,
+            profile: this.profile,
+            levelId: this.levelId,
+            book: this.book,
+            page: this.page,
+            strokes: snapshot,
+            baseRevision: this._baseRevision,
+            savedAt: new Date().toISOString(),
+          });
+          this._enterPrompt(
+            "conflict",
+            snapshot,
+            detail.server_strokes || [],
+            detail.server_revision || "",
+            this._baseRevision,
+          );
+          return;
+        }
         this._dirtySave = true;
-        this.onError("Drawing could not be saved. Keep this tab open and revisit the page to retry.");
+        this.onError("Drawing saved locally in this browser (server unreachable).");
       }
     };
     const previous = strokeWrites.get(key);
@@ -332,15 +603,67 @@ export class PageAnnotations {
     try {
       await strokeWrites.get(key);
       if (this._destroyed) return;
-      const draft = unsavedStrokes.get(key);
-      const data = draft ? JSON.parse(draft) : await (await this.request(this._base(), options)).json();
+      const serverData = await (await this.request(this._base(), options)).json();
       if (this._destroyed) return;
-      if (!Array.isArray(data.strokes)) throw new Error("Invalid drawing");
-      this.strokes = data.strokes;
-      this.loaded = true;
-      this._renderStrokes();
-      this._applyDrawing();
-      if (draft) this.save();
+      if (!Array.isArray(serverData.strokes)) throw new Error("Invalid drawing");
+      const serverStrokes = serverData.strokes;
+      const serverRev = serverData.revision != null ? String(serverData.revision) : "";
+      this._serverStrokes = cloneStrokes(serverStrokes);
+      this._serverRevision = serverRev;
+      this._baseRevision = serverRev;
+
+      const memRaw = unsavedStrokes.get(key);
+      const memDraft = memRaw ? JSON.parse(memRaw) : null;
+      const persisted = readLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
+
+      if (memDraft && Array.isArray(memDraft.strokes)) {
+        const sameAsServer = strokesKeyJson(memDraft.strokes) === strokesKeyJson(serverStrokes);
+        const serverChanged = memDraft.baseRevision != null && serverRev && memDraft.baseRevision !== serverRev;
+        if (sameAsServer) {
+          unsavedStrokes.delete(key);
+          removeLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
+          this.strokes = serverStrokes;
+          this.loaded = true;
+          this._renderStrokes();
+          this._applyDrawing();
+        } else if (serverChanged) {
+          this.strokes = cloneStrokes(memDraft.strokes);
+          this.loaded = true;
+          this._enterPrompt("conflict", memDraft.strokes, serverStrokes, serverRev, memDraft.baseRevision);
+        } else {
+          this.strokes = memDraft.strokes;
+          this.loaded = true;
+          this._renderStrokes();
+          this._applyDrawing();
+          this.save();
+        }
+      } else if (persisted) {
+        const sameAsServer = strokesKeyJson(persisted.strokes) === strokesKeyJson(serverStrokes);
+        if (sameAsServer) {
+          removeLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
+          this.strokes = serverStrokes;
+          this.loaded = true;
+          this._renderStrokes();
+          this._applyDrawing();
+        } else {
+          const serverChanged = persisted.baseRevision != null && serverRev && persisted.baseRevision !== serverRev;
+          this.strokes = cloneStrokes(serverStrokes);
+          this.loaded = true;
+          this._enterPrompt(
+            serverChanged ? "conflict" : "recovery",
+            persisted.strokes,
+            serverStrokes,
+            serverRev,
+            persisted.baseRevision,
+            persisted.savedAt,
+          );
+        }
+      } else {
+        this.strokes = serverStrokes;
+        this.loaded = true;
+        this._renderStrokes();
+        this._applyDrawing();
+      }
     } catch {
       if (!this._destroyed) this.onError("Drawing unavailable. Reopen this page to load your annotations.");
     }
@@ -348,16 +671,18 @@ export class PageAnnotations {
   }
 
   undo() {
-    if (!this.strokes.length) return false;
+    if (this._pendingPrompt || !this.strokes.length) return false;
     this.strokes.pop();
+    this._persistLocalDraft();
     this._renderStrokes();
     this.onDirty();
     return true;
   }
 
   clear() {
-    if (!this.strokes.length) return false;
+    if (this._pendingPrompt || !this.strokes.length) return false;
     this.strokes = [];
+    this._persistLocalDraft();
     this._renderStrokes();
     this.onDirty();
     return true;

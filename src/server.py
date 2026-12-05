@@ -560,6 +560,7 @@ def book_page(
 # ---------------------------------------------------------------------------
 class StrokesBody(BaseModel):
     strokes: list
+    base_revision: str | None = None
 
 
 @app.get("/api/annotations/{level_id}/{book}/{page}")
@@ -567,10 +568,10 @@ def get_annotations(level_id: str, book: str, page: int, request: Request) -> di
     _validate_target(level_id, book)
     profile_id = get_profile_id(request)
     try:
-        strokes = db.get_strokes(level_id, book, page, profile_id=profile_id)
+        state = db.get_strokes_state(level_id, book, page, profile_id=profile_id)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Stored drawing could not be read") from exc
-    return {"strokes": strokes}
+    return state
 
 
 @app.put("/api/annotations/{level_id}/{book}/{page}")
@@ -578,8 +579,31 @@ def put_annotations(level_id: str, book: str, page: int, body: StrokesBody,
                     request: Request) -> dict:
     _validate_target(level_id, book)
     profile_id = get_profile_id(request)
-    count = db.set_strokes(level_id, book, page, body.strokes, profile_id=profile_id)
-    return {"ok": True, "count": count, "strokes": body.strokes}
+    try:
+        saved = db.set_strokes_state(
+            level_id, book, page, body.strokes,
+            profile_id=profile_id, base_revision=body.base_revision,
+        )
+    except db.AnnotationConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "annotation_conflict",
+                "message": "Another device saved newer annotations on this page.",
+                "server_strokes": exc.server_strokes,
+                "server_revision": exc.server_revision,
+                "updated_at": exc.updated_at,
+            },
+        ) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored drawing could not be read") from exc
+    return {
+        "ok": True,
+        "count": saved["count"],
+        "strokes": body.strokes,
+        "revision": saved["revision"],
+        "updated_at": saved["updated_at"],
+    }
 
 
 # ---------------------------------------------------------------------------

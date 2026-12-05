@@ -54,7 +54,12 @@ export function pageRequests(profile) {
     const headers = new Headers(options.headers);
     headers.set("X-EF-Profile", profile);
     const response = await apiFetch(url, { ...options, headers });
-    if (!response.ok) throw new Error("HTTP " + response.status);
+    if (!response.ok) {
+      const err = new Error("HTTP " + response.status);
+      err.status = response.status;
+      try { err.payload = await response.clone().json(); } catch (e) { /* ignore */ }
+      throw err;
+    }
     return response;
   };
 }
