@@ -68,6 +68,17 @@ with TestClient(app) as client:
     stale = client.put(url, headers={'X-EF-Profile':'removed'}, json={'strokes':[]})
     assert stale.status_code == 409
     assert client.get(url).json()['strokes'] == strokes
+    from src import db
+    db._conn().execute("UPDATE annotations SET strokes_json='invalid'")
+    db._conn().commit()
+    assert client.get(url).status_code == 500
+    assert db._conn().execute("SELECT strokes_json FROM annotations").fetchone()[0] == 'invalid'
+from src.server import _visible_units
+manifest = {'units': [{'sb_answer_key': 'fixture', 'wb_answer_key': 'fixture'}]}
+hidden = _visible_units(manifest, None, True)[0]
+assert hidden['sb_answer_key'] is None and hidden['wb_answer_key'] is None
+assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
+
 """
         subprocess.run([sys.executable, "-c", code], env=env, check=True)
 

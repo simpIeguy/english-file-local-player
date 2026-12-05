@@ -788,11 +788,11 @@ def get_strokes(level_id, book, page, profile_id: str = DEFAULT_PROFILE_ID):
         ).fetchone()
     if row is None:
         return []
-    try:
-        data = json.loads(row["strokes_json"])
-    except (TypeError, ValueError):
-        return []
-    return data if isinstance(data, list) else []
+    data = json.loads(row["strokes_json"])
+    if not isinstance(data, list):
+        raise ValueError("Invalid stored drawing")
+    return data
+
 
 
 def set_strokes(level_id, book, page, strokes,

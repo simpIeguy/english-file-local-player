@@ -23,7 +23,7 @@ let failRead = false;
 let failWrite = false;
 let pauseWrite;
 window.fetch = async (url, opts) => {
-  const write = opts.method === "PUT";
+  const write = opts.method === "PUT" || opts.method === "DELETE";
   requests.push({ url, profile: opts.headers.get("X-EF-Profile"), body: opts.body });
   if (write && pauseWrite) await pauseWrite;
   if (write ? failWrite : failRead) return new Response(null, {status: 503});
@@ -63,6 +63,24 @@ try {
   const count = requests.length;
   await unavailable.save();
   check(!unavailable._drawingActive() && requests.length === count, "Failed read cannot erase annotations");
+  failRead = false;
+  const note = notes._add({id: 42, text: "Exercise", x: 0.1, y: 0.5});
+  failWrite = true;
+  await notes._delete(note);
+  check(notes.boxes.includes(note), "Failed delete keeps the note visible");
+  await notes.clearAll();
+  check(notes.boxes.includes(note), "Failed page clear keeps the note visible");
+  failWrite = false;
+  await notes.clearAll();
+  check(notes.boxes.length === 0, "Confirmed clear removes the note");
+  document.body.appendChild(a.host);
+  for (const width of [250, 500]) {
+    a.host.style.cssText = "position:absolute;left:8px;top:15px;width:" + width + "px;height:340px";
+    const rect = a.host.getBoundingClientRect();
+    const [x,y] = a._pt({clientX:rect.left + rect.width / 2, clientY:rect.top + rect.height / 4});
+    check(x === 0.5 && y === 0.25, "Normalized coordinates at width " + width);
+  }
+  a.host.remove();
   log.textContent = passed.map(label => "PASS " + label).join("\n");
 } catch (error) {
   log.textContent = passed.join("\n") + "\nFAIL " + error.stack;

@@ -570,7 +570,6 @@ export class TextBoxLayer {
 
     del.addEventListener("pointerdown", (e) => e.stopPropagation());
     del.addEventListener("click", (e) => { e.stopPropagation(); this._delete(item); });
-    span.addEventListener("pointerdown", (e) => e.stopPropagation());
 
     this._wireDrag(item, el);
     el.addEventListener("dblclick", (e) => {
@@ -742,37 +741,43 @@ export class TextBoxLayer {
         body: JSON.stringify({ x: item.x, y: item.y, text: item.text || "", color: item.color, font_size: item.font_size }),
       });
       this.onDirty();
-    } catch (e) { /* ignore */ }
+    } catch { this.onError("Note position could not be saved."); }
   }
 
   async _delete(item, keepSilent) {
+    if (item.id != null) {
+      try {
+        await this.request("/api/textboxes/" + item.id, { method: "DELETE" });
+      } catch {
+        this.onError("Could not delete the note. Try again.");
+        return;
+      }
+    }
     item._deleted = true;
     if (item.ta) { const ta = item.ta; item.ta = null; ta.remove(); }
     item.el.remove();
     this.boxes = this.boxes.filter((b) => b !== item);
-    if (item.id != null) {
-      try { await this.request(`/api/textboxes/${item.id}`, { method: "DELETE" }); } catch (e) { /* ignore */ }
-      this.onDirty();
-    } else if (!keepSilent) {
-      this.onDirty();
-    }
+    if (item.id != null || !keepSilent) this.onDirty();
   }
 
-  // Gate 6B #4: Clear Page removes every text box on this page in one batch.
   async clearAll() {
-    if (this.editing) { this.editing = null; }
-    const had = this.boxes.length > 0;
-    for (const b of this.boxes) {
-      b._deleted = true;
-      if (b.ta) { const ta = b.ta; b.ta = null; ta.remove(); }
-      b.el.remove();
+    if (!this.boxes.length) return false;
+    const clearing = this.boxes.slice();
+    try {
+      await this.request(this._base(), { method: "DELETE" });
+    } catch {
+      this.onError("Could not clear the notes. Try again.");
+      return false;
     }
-    this.boxes = [];
-    if (had) {
-      try { await this.request(this._base(), { method: "DELETE" }); } catch (e) { /* ignore */ }
-      this.onDirty();
+    for (const box of clearing) {
+      if (this.editing === box) this.editing = null;
+      box._deleted = true;
+      if (box.ta) { const ta = box.ta; box.ta = null; ta.remove(); }
+      box.el.remove();
     }
-    return had;
+    this.boxes = this.boxes.filter(box => !clearing.includes(box));
+    this.onDirty();
+    return true;
   }
 
   wasRecentlyDragged() {

@@ -311,6 +311,15 @@ def _clean_unit(unit: dict) -> dict:
     return item
 
 
+def _visible_units(manifest, sb_offset, keys_hidden):
+    units = [_clean_unit(u) for u in _decorate_units(manifest, sb_offset)]
+    if keys_hidden:
+        for unit in units:
+            unit["sb_answer_key"] = None
+            unit["wb_answer_key"] = None
+    return units
+
+
 def _jump_back_map(level_id: str, book: str = "sb") -> dict:
     """Gate 14G: ``{page: target_page}`` for the shipped *reverse* jump pins.
 
@@ -438,15 +447,8 @@ def get_level(level_id: str, request: Request) -> dict:
     sb_offset = book_state["sb"]["page_offset"]
 
     result = dict(manifest)
-    units = [_clean_unit(u) for u in _decorate_units(manifest, sb_offset)]
-    # Gate 14B: in LAN Classroom mode a remote student must never receive the
-    # answer keys.  The fields are physically removed from the payload.
     keys_hidden = bool(get_teacher_lock() and not is_local_client(request))
-    if keys_hidden:
-        for unit in units:
-            unit["sb_answer_key"] = None
-            unit["wb_answer_key"] = None
-    result["units"] = units
+    result["units"] = _visible_units(manifest, sb_offset, keys_hidden)
     result["audio"] = [
         {**a, "transcript": clean_readable_text(a.get("transcript"))}
         for a in manifest.get("audio", [])
@@ -513,10 +515,8 @@ def calibrate(level_id: str, body: CalibrateBody, request: Request) -> dict:
         "printed_page_hint": int(hint),
         "offset": offset,
         "book_state": book_state,
-        "units": [
-            _clean_unit(u)
-            for u in _decorate_units(manifest, book_state["sb"]["page_offset"])
-        ],
+        "units": _visible_units(manifest, book_state["sb"]["page_offset"],
+                                get_teacher_lock() and not is_local_client(request)),
     }
 
 
@@ -566,7 +566,11 @@ class StrokesBody(BaseModel):
 def get_annotations(level_id: str, book: str, page: int, request: Request) -> dict:
     _validate_target(level_id, book)
     profile_id = get_profile_id(request)
-    return {"strokes": db.get_strokes(level_id, book, page, profile_id=profile_id)}
+    try:
+        strokes = db.get_strokes(level_id, book, page, profile_id=profile_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored drawing could not be read") from exc
+    return {"strokes": strokes}
 
 
 @app.put("/api/annotations/{level_id}/{book}/{page}")
