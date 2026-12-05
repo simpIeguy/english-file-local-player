@@ -51,7 +51,6 @@ const el = {
   zoomFit: $("zoom-fit"),
   zoomWidth: $("zoom-width"),
   drawToggle: $("draw-toggle"),
-  drawHide: $("draw-hide"),
   drawToolbar: $("draw-toolbar"),
   splitToggle: $("split-toggle"),
   setupBtn: $("setup-btn"),
@@ -105,7 +104,6 @@ const el = {
   sidebar: $("sidebar"),
   sidebarBackdrop: $("sidebar-backdrop"),
   sidebarHandle: $("sidebar-handle"),
-  sidebarCollapse: $("sidebar-collapse"),
   sidebarToggleBtn: $("sidebar-toggle-btn"),
   tabAudio: $("tab-audio"),
   tabVideo: $("tab-video"),
@@ -293,7 +291,7 @@ function setAudioMinimized(min) {
   audioMinimized = !!min;
   if (el.audioBar) el.audioBar.classList.toggle("minimized", audioMinimized);
   if (el.audioMinimize) {
-    el.audioMinimize.textContent = audioMinimized ? "▲" : "▾";
+    el.audioMinimize.setAttribute("aria-expanded", String(!audioMinimized));
     el.audioMinimize.title = audioMinimized ? "Expand audio player" : "Minimize audio player";
   }
 }
@@ -309,13 +307,19 @@ function setAudioBar(open) {
 
 function setSidebarCollapsed(collapsed) {
   state.sidebarCollapsed = !!collapsed;
-  el.sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
-  document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-  if (el.sidebarToggleBtn) el.sidebarToggleBtn.classList.toggle("active", !state.sidebarCollapsed);
-  el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
-  if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
+  applySidebarVisibility();
   saveLocal();
   setTimeout(relayout, 180);
+}
+
+function applySidebarVisibility() {
+  el.sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
+  el.sidebar.inert = state.sidebarCollapsed;
+  document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+  el.sidebarToggleBtn.classList.toggle("active", !state.sidebarCollapsed);
+  el.sidebarToggleBtn.setAttribute("aria-expanded", String(!state.sidebarCollapsed));
+  el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
+  if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
 }
 
 /* Gate 6B #7: sidebar width is a CSS variable, persisted in localStorage. */
@@ -3094,7 +3098,6 @@ function wireEvents() {
   }, { passive: false });
 
   on(el.drawToggle, "click", () => setDrawVisible(!state.drawVisible));
-  on(el.drawHide, "click", () => setDrawVisible(false));
 
   on(el.splitToggle, "click", toggleSplit);
   on(el.fsBtn, "click", toggleFullscreen);
@@ -3213,7 +3216,6 @@ function wireEvents() {
     if (e.key === "Enter") { e.preventDefault(); submitNasUnlock(); }
   });
 
-  on(el.sidebarCollapse, "click", () => setSidebarCollapsed(true));
   on(el.sidebarToggleBtn, "click", () => setSidebarCollapsed(!state.sidebarCollapsed));
   on(el.sidebarBackdrop, "click", () => setSidebarCollapsed(true));
 
@@ -3495,13 +3497,7 @@ async function init() {
   updateProfileButton();
   updateBackButton();
   wireEvents();
-  el.sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
-  document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-  if (el.sidebarToggleBtn) el.sidebarToggleBtn.classList.toggle("active", !state.sidebarCollapsed);
-  el.sidebarHandle.classList.toggle("hidden", state.sidebarCollapsed);
-  if (el.sidebarBackdrop) el.sidebarBackdrop.classList.toggle("hidden", state.sidebarCollapsed);
-  el.drawToggle.classList.toggle("active", state.drawVisible);
-  el.drawToggle.setAttribute("aria-pressed", String(state.drawVisible));
+  applySidebarVisibility();
   el.splitToggle.classList.toggle("active", state.splitActive);
   el.splitHandle.classList.toggle("hidden", !state.splitActive);
   el.viewer.classList.toggle("text-mode", state.tool === "text");

@@ -53,7 +53,7 @@
     <span class="tb-sep" aria-hidden="true"></span>
 
     <div class="seg" id="mode-capsule" role="group" aria-label="Mode">
-      <button id="draw-toggle" class="mode-btn active" title="Show / hide the drawing toolbar (✏)">
+      <button id="draw-toggle" class="mode-btn" aria-controls="draw-toolbar" aria-pressed="false" title="Show / hide the drawing toolbar (✏)">
         <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
         </svg>
@@ -68,18 +68,19 @@
       </button>
     </div>
 
+    <button id="sidebar-toggle-btn" class="icon-btn active" aria-controls="sidebar" aria-expanded="true" title="Toggle side panel (Media &amp; Keys)">
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M15 4v16" stroke="currentColor" stroke-width="1.8"/>
+        <rect x="15.5" y="4.5" width="5" height="15" rx="1" fill="currentColor" opacity="0.35"/>
+      </svg>
+    </button>
+
     <div class="tb-right">
       <button id="profile-btn" class="icon-btn profile-btn" title="Profile">
         <span class="profile-dot" aria-hidden="true"></span>
         <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span id="profile-label" class="profile-name">Default</span>
-      </button>
-      <button id="sidebar-toggle-btn" class="icon-btn active" title="Toggle side panel (Media &amp; Keys)">
-        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M15 4v16" stroke="currentColor" stroke-width="1.8"/>
-          <rect x="15.5" y="4.5" width="5" height="15" rx="1" fill="currentColor" opacity="0.35"/>
-        </svg>
       </button>
       <button id="help-btn" class="icon-btn" title="Keyboard shortcuts (?)">?</button>
       <button id="setup-btn" class="icon-btn" title="Library setup — choose the English File folder (⚙)">⚙</button>
@@ -112,8 +113,6 @@
           <button id="undo-btn" title="Undo last stroke (Ctrl+Z)">Undo</button>
           <button id="clear-btn" title="Clear annotations on this page">Clear Page</button>
         </div>
-        <span class="spacer"></span>
-        <button id="draw-hide" class="icon-btn" title="Hide the drawing toolbar"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 10l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
 
       <div id="workspace-panes">
@@ -165,7 +164,6 @@
           <button data-tab="keys">Keys &amp; TG</button>
           <button data-tab="saved">★ Saved<span id="saved-count" class="tab-count hidden">0</span></button>
         </div>
-        <button id="sidebar-collapse" class="icon-btn" title="Hide the side panel"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
       <div class="dock-body">
         <div id="tab-audio" class="tab-panel active"></div>
@@ -187,7 +185,9 @@
           <button id="ab-mini-play" class="icon-btn ab-mini-only" title="Play / Pause">▶</button>
           <div id="ab-title" class="muted">No track selected</div>
           <button id="ab-repeat" aria-pressed="false" title="Repeat this recording">Repeat</button>
-          <button id="audio-minimize" class="icon-btn" title="Minimize audio player">▾</button>
+          <button id="audio-minimize" class="icon-btn" title="Minimize audio player" aria-expanded="true" aria-controls="ab-audio ab-speeds">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
           <button id="audio-close" class="icon-btn" title="Stop &amp; close audio player">✕</button>
         </div>
         <audio id="ab-audio" controls preload="none"></audio>

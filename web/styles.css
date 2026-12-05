@@ -170,14 +170,14 @@ button.active,
 .pager { display: inline-flex; align-items: center; }
 .pager .pager-readout { padding: 0 8px; }
 .pager input {
-  width: 42px;
+  width: 34px;
   height: 100%;
   padding: 0;
-  text-align: right;
+  text-align: center;
   background: transparent;
   border: 0;
   font-variant-numeric: tabular-nums;
-  -moz-appearance: textfield;
+  appearance: textfield;
 }
 .pager input::-webkit-outer-spin-button,
 .pager input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
@@ -218,10 +218,11 @@ button.active,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
 }
+#sidebar-toggle-btn { margin-left: auto; }
 #topbar .mode-btn { gap: 5px; padding: 0 8px; }
 #topbar .mode-btn .btn-text { font-size: 12px; font-weight: 600; letter-spacing: .2px; }
+#topbar #draw-toggle:not(.active) { background: var(--bg-4); color: #b7d5ff; }
 /* Gate 14H: one noble blue accent for every active control (Draw, Split, 1P/2P,
    Fit/W, Cursor..Text, S/M/L).  The generic ``.seg button.active`` rule already
    paints #2563eb; nothing here may reintroduce per-mode purple/teal frames. */
@@ -240,7 +241,6 @@ button.active,
   overflow-y: hidden;
 }
 .draw-toolbar > * { flex-shrink: 0; }
-.draw-toolbar > .spacer { flex: 1 1 auto; min-width: 8px; }
 /* bug 1: fully removed from layout — no empty strip, real height 0 */
 .draw-toolbar.hidden { display: none !important; flex: 0 0 0; }
 .draw-toolbar::-webkit-scrollbar { height: 0; }
@@ -248,7 +248,6 @@ button.active,
 /* Gate 14H: tool modes and Undo/Clear Page are monolithic capsules too. */
 .draw-toolbar .seg { height: 26px; }
 .draw-toolbar .seg button { height: 100%; padding: 0 9px; }
-#draw-hide { width: 28px; padding: 0; }
 
 .colors { display: inline-flex; gap: 7px; }
 .colors button {
@@ -526,7 +525,6 @@ body.col-resizing #viewer, body.col-resizing #split-pane { pointer-events: none;
   border-bottom: 1px solid var(--line);
 }
 .side-head .tabs { flex: 1 1 auto; padding: 0; border-bottom: 0; }
-#sidebar-collapse { flex: 0 0 auto; height: 26px; padding: 0 9px; }
 
 /* bug 8: exactly ONE scroll container */
 .dock-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px; }
@@ -706,10 +704,11 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 #audio-bar.minimized {
   height: 36px;
   min-height: 36px;
-  padding: 0 10px;
+  padding: 0 12px;
   justify-content: center;
   gap: 0;
 }
+#audio-bar.minimized #audio-minimize svg { transform: rotate(180deg); }
 #audio-bar.minimized #ab-audio,
 #audio-bar.minimized #ab-speeds { display: none !important; }
 #ab-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; }
@@ -744,6 +743,8 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 }
 #audio-minimize,
 #audio-close { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; font-size: 12px; margin: 0; }
+
+#audio-minimize { display: grid; place-items: center; width: 28px; height: 28px; }
 
 /* ------------------------------------------------------------- pin hint */
 #pin-hint {
@@ -1214,6 +1215,8 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 .sidebar-backdrop { display: none; }
 
 @media (max-width: 960px) {
+  #topbar .brand { order: -2; }
+  #sidebar-toggle-btn { order: -1; margin-left: 0; }
   #sidebar-handle { display: none !important; }
   #sidebar {
     position: fixed;
