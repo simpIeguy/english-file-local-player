@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from math import atan2, degrees
 from pathlib import Path
 
 import pymupdf
@@ -246,6 +247,99 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
 def cache_info() -> dict:
     with _CACHE_LOCK:
         return {"size": len(_CACHE), "max": _CACHE_MAX}
+
+
+def _sort_lines_reading_order(lines: list[dict]) -> list[dict]:
+    """Order normalized-box lines cleanly across multi-column layouts via recursive XY-cut."""
+    if len(lines) <= 1:
+        return lines
+
+    def _xy_cut(items: list[dict]) -> list[dict]:
+        if len(items) <= 1:
+            return items
+        # 1. Vertical X-gutter split (only split if gap >= 0.03 and both sides span >= 0.12)
+        xs = sorted((it["box"][0], it["box"][2]) for it in items)
+        max_x1 = xs[0][1]
+        best_xgap = (0.0, None)
+        for x0, x1 in xs[1:]:
+            if x0 - max_x1 > best_xgap[0]:
+                best_xgap = (x0 - max_x1, (max_x1 + x0) / 2.0)
+            if x1 > max_x1:
+                max_x1 = x1
+        if best_xgap[0] >= 0.03 and best_xgap[1] is not None:
+            mid_x = best_xgap[1]
+            left = [it for it in items if it["box"][2] <= mid_x]
+            right = [it for it in items if it["box"][0] >= mid_x]
+            if left and right:
+                l_span = max(it["box"][2] for it in left) - min(it["box"][0] for it in left)
+                r_span = max(it["box"][2] for it in right) - min(it["box"][0] for it in right)
+                if l_span >= 0.12 and r_span >= 0.12:
+                    return _xy_cut(left) + _xy_cut(right)
+
+        # 2. Horizontal Y-gap split across full-width elements
+        ys = sorted((it["box"][1], it["box"][3]) for it in items)
+        max_y1 = ys[0][1]
+        best_ygap = (0.0, None)
+        for y0, y1 in ys[1:]:
+            if y0 - max_y1 > best_ygap[0]:
+                best_ygap = (y0 - max_y1, (max_y1 + y0) / 2.0)
+            if y1 > max_y1:
+                max_y1 = y1
+        if best_ygap[0] >= 0.002 and best_ygap[1] is not None:
+            mid_y = best_ygap[1]
+            top = [it for it in items if it["box"][3] <= mid_y]
+            bot = [it for it in items if it["box"][1] >= mid_y]
+            if top and bot:
+                return _xy_cut(top) + _xy_cut(bot)
+
+        return sorted(items, key=lambda it: (round(it["box"][1], 3), it["box"][0]))
+
+    return _xy_cut(lines)
+
+
+def page_text(abs_path, page_num: int) -> dict:
+    """Return copyable text in normalized rendered-page coordinates."""
+    with _DOC_LOCK:
+        doc = _get_doc(_doc_key(abs_path))
+        if not 1 <= page_num <= doc.page_count:
+            raise ValueError(f"page_num {page_num} out of range (1..{doc.page_count})")
+        if not doc.permissions & pymupdf.PDF_PERM_COPY:
+            return {"status": "restricted", "lines": []}
+        page = doc.load_page(page_num - 1)
+        bounds = page.rect
+        extracted = []
+        for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
+            for line in block.get("lines", ()):
+                text = "".join(span["text"] for span in line["spans"])
+                if not text.strip():
+                    continue
+                box = pymupdf.Rect(line["bbox"])
+                direction = line["dir"]
+                if extracted and direction == (1, 0) and extracted[-1][2] == direction:
+                    old_text, old_box, _ = extracted[-1]
+                    height = min(box.height, old_box.height)
+                    overlap = min(box.y1, old_box.y1) - max(box.y0, old_box.y0)
+                    gap = box.x0 - old_box.x1
+                    # The OCR layer may expose adjacent words as separate lines.
+                    if height > 0 and overlap >= .7 * height and -.15 * height <= gap <= .85 * height:
+                        extracted[-1] = (old_text.rstrip() + " " + text.lstrip(),
+                                         old_box | box, direction)
+                        continue
+                extracted.append((text, box, direction))
+        lines = []
+        for text, raw_box, (dx, dy) in extracted:
+            box = raw_box * page.rotation_matrix & bounds
+            if box.is_empty:
+                continue
+            angle = round((degrees(atan2(dy, dx)) + page.rotation) / 90) * 90 % 360
+            lines.append({
+                "text": text,
+                "angle": angle,
+                "box": [(x - bounds.x0) / bounds.width if i % 2 == 0
+                        else (x - bounds.y0) / bounds.height for i, x in enumerate(box)],
+            })
+        ordered = _sort_lines_reading_order(lines)
+        return {"status": "available" if ordered else "no_text", "lines": ordered}
 
 
 def clear_cache() -> None:

@@ -26,6 +26,7 @@ import fitz  # PyMuPDF 2.x alias
 
 try:  # works with `python -m src.indexer`
     from .config import MANIFESTS_DIR, get_source_root
+    from .textutil import clean_readable_text
     from . import pdf_renderer
     from .tg_answer_keys import extract_unit_answers
     from .grammar_bank_keys import (
@@ -35,6 +36,7 @@ try:  # works with `python -m src.indexer`
     )
 except ImportError:  # pragma: no cover - fallback for direct execution
     from config import MANIFESTS_DIR, get_source_root  # type: ignore
+    from textutil import clean_readable_text  # type: ignore
     import pdf_renderer  # type: ignore
     from tg_answer_keys import extract_unit_answers  # type: ignore
     from grammar_bank_keys import (  # type: ignore
@@ -449,6 +451,7 @@ def index_video(level_dir):
                 "label": label,
                 "rel_path": rel,
                 "sub_rel_path": sub,
+                "transcript": None,
             }
         )
 
@@ -456,6 +459,227 @@ def index_video(level_dir):
     pairs = sum(1 for g in groups.values() if g["rel"] and g["sub"])
     without = [e for e in entries if e["unit_id"] is None]
     return entries, len(files), len(groups), pairs, without
+
+
+_VID_MAIN_RE = re.compile(
+    r"^(?:(\d{1,2}[A-Z])(?:\s+(.*))?|Colloquial\s+English\s+(\d+)|Revise\s+and\s+Check\s+(\d+)\s*&\s*(\d+))$",
+    re.I,
+)
+_VID_SUB_RE = re.compile(
+    r"(?:\((Lead-in|Part\s*\d+|Extracts?|Questions?|Conversations?)\)|^(The\s+[Cc]onversation)(?:\s*\((Extracts?)\))?$|^(Looking\s+at\s+language)$|^(Extracts?)$)",
+    re.I,
+)
+
+
+def _strip_paren_tag(title):
+    return re.sub(r"\s*\([^)]*\)\s*$", "", title or "").strip().casefold()
+
+
+def parse_video_scripts_pdf(pdf_path):
+    """Parse ``*_Video.pdf`` into ``[(main_heading, sub_heading, text)]`` blocks.
+
+    Returns ``[]`` if the file is missing or copy-restricted.
+    """
+    if not os.path.isfile(pdf_path):
+        return []
+    raw_lines = []
+    with pdf_renderer.DOC_LOCK:
+        doc = fitz.open(pdf_path)
+        try:
+            if not (doc.permissions & fitz.PDF_PERM_COPY):
+                return []
+            for pg in doc:
+                for blk in pg.get_text("dict").get("blocks", []):
+                    for ln in blk.get("lines", []):
+                        spans = ln.get("spans", [])
+                        if not spans:
+                            continue
+                        txt = "".join(s.get("text", "") for s in spans).strip()
+                        if (
+                            not txt
+                            or txt == "Video scripts"
+                            or txt.startswith("English File fifth edition")
+                            or re.fullmatch(r"Page\s+\d+\s+of\s+\d+", txt)
+                        ):
+                            continue
+                        sz = max(s.get("size", 0) for s in spans)
+                        all_bold = all(
+                            "Bold" in s.get("font", "") or not s.get("text", "").strip()
+                            for s in spans
+                        )
+                        raw_lines.append((txt, sz, all_bold))
+        finally:
+            doc.close()
+
+    sections = []
+    cur_main = None
+    cur_sub = None
+    cur_lines = []
+    i = 0
+    while i < len(raw_lines):
+        txt, sz, all_bold = raw_lines[i]
+        if sz >= 15.0 and all_bold:
+            merged = txt
+            if merged.endswith("&") and i + 1 < len(raw_lines) and raw_lines[i + 1][1] >= 15.0:
+                merged = merged + " " + raw_lines[i + 1][0]
+                i += 1
+            if _VID_MAIN_RE.match(merged):
+                if cur_main is not None and (cur_lines or cur_sub):
+                    sections.append((cur_main, cur_sub, clean_readable_text("\n".join(cur_lines).strip())))
+                cur_main, cur_sub, cur_lines = merged, None, []
+                i += 1
+                continue
+        if cur_main is None:
+            i += 1
+            continue
+
+        # Handle wrapped parenthetical suffix right under a subheading (e.g. "(Extracts)" on line 2)
+        if all_bold and sz < 15.0 and not cur_lines and cur_sub and txt.startswith("(") and txt.endswith(")"):
+            cur_sub = cur_sub + " " + txt
+            i += 1
+            continue
+
+        is_sub = False
+        if (
+            all_bold
+            and sz < 15.0
+            and len(txt) < 90
+            and "  " not in txt
+            and not txt.startswith("[")
+            and not re.match(r"^(?:\d+(?:\s|$)|Extract\s+\d+\b)", txt, re.I)
+        ):
+            if _VID_SUB_RE.search(txt) or (cur_sub is None and not cur_lines):
+                is_sub = True
+            elif cur_sub and re.search(r"\(Extracts?\)\s*$", cur_sub, re.I) and _strip_paren_tag(txt) == _strip_paren_tag(cur_sub):
+                is_sub = True
+
+        if is_sub:
+            if cur_lines:
+                sections.append((cur_main, cur_sub, clean_readable_text("\n".join(cur_lines).strip())))
+                cur_lines = []
+            cur_sub = txt
+        else:
+            m_sp = re.match(r"^([A-Z][A-Za-z0-9' .-]{0,28}?)\s{2,}(.+)$", txt)
+            if m_sp and not re.match(r"^(?:Part|File|Exercise|Task)\b", m_sp.group(1)):
+                line_clean = "%s: %s" % (m_sp.group(1), m_sp.group(2))
+            else:
+                line_clean = re.sub(r"\s{2,}", " ", txt)
+            cur_lines.append(line_clean)
+        i += 1
+
+    if cur_main is not None and (cur_lines or cur_sub):
+        sections.append((cur_main, cur_sub, clean_readable_text("\n".join(cur_lines).strip())))
+    return [(m, s, b) for m, s, b in sections if b]
+
+
+def enrich_video_from_scripts(level_dir, video_entries):
+    """Attach transcripts from ``Video/*_Video.pdf`` to matching video entries."""
+    if not video_entries:
+        return
+    vid_dir = os.path.join(level_dir, "Video")
+    if not os.path.isdir(vid_dir):
+        return
+    pdf_names = sorted(
+        f for f in os.listdir(vid_dir) if f.lower().endswith("_video.pdf")
+    )
+    if not pdf_names:
+        return
+
+    sections = []
+    for fn in pdf_names:
+        sections.extend(parse_video_scripts_pdf(os.path.join(vid_dir, fn)))
+    if not sections:
+        return
+
+    used_sec = set()
+    # 1) Colloquial English & Revise and Check exact bindings
+    for si, (main, sub, body) in enumerate(sections):
+        mm = _VID_MAIN_RE.match(main)
+        if not mm:
+            continue
+        if mm.group(3):
+            n = int(mm.group(3))
+            sub_l = (sub or "").lower()
+            if "(lead-in)" in sub_l:
+                suffix = "ce%d_lead_in" % n
+            elif "(part 1)" in sub_l:
+                suffix = "ce%d_part_1" % n
+            elif "(part 2)" in sub_l:
+                suffix = "ce%d_part_2" % n
+            elif "(part 3)" in sub_l:
+                suffix = "ce%d_part_3" % n
+            elif "looking at language" in sub_l or ("interview" in sub_l and "extract" in sub_l):
+                suffix = "ce%d_interview_extracts" % n
+            elif "conversation" in sub_l and "extract" not in sub_l:
+                suffix = "ce%d_conversation" % n
+            elif "extract" in sub_l:
+                suffix = "ce%d_conversation_extracts" % n
+            else:
+                suffix = None
+            if suffix:
+                for entry in video_entries:
+                    if entry["id"].endswith("_" + suffix):
+                        entry["transcript"] = body
+                        used_sec.add(si)
+        elif mm.group(4):
+            a, b = int(mm.group(4)), int(mm.group(5))
+            suffix = "rc_%dand%d_video" % (a, b)
+            for entry in video_entries:
+                if entry["id"].endswith("_" + suffix):
+                    entry["transcript"] = body
+                    used_sec.add(si)
+
+    # 2) Unit videos (1A..10B)
+    for si, (main, sub, body) in enumerate(sections):
+        if si in used_sec:
+            continue
+        mm = _VID_MAIN_RE.match(main)
+        if not mm or not mm.group(1):
+            continue
+        uid = mm.group(1).upper()
+        main_l = main.lower()
+        sub_l = (sub or "").lower()
+        unit_vids = [v for v in video_entries if v.get("unit_id") == uid]
+        if "conversation" in sub_l:
+            is_ext = "extract" in sub_l
+            cands = [
+                v
+                for v in unit_vids
+                if "conversation" in v["id"] and (("extracts" in v["id"]) == is_ext)
+            ]
+        else:
+            skills = [
+                sk
+                for sk in ("listening", "speaking", "vocabulary", "grammar", "pronunciation")
+                if sk in main_l
+            ]
+            if skills:
+                cands = [
+                    v
+                    for v in unit_vids
+                    if any(sk in v["id"] for sk in skills) and "conversation" not in v["id"]
+                ]
+            else:
+                cands = [v for v in unit_vids if "conversation" not in v["id"]]
+        if not cands:
+            continue
+        if len(cands) == 1:
+            if not cands[0].get("transcript"):
+                cands[0]["transcript"] = body
+            continue
+
+        pick = []
+        if "part 1" in sub_l or "questions" in sub_l:
+            pick = [v for v in cands if v["id"].endswith("_a") and not v.get("transcript")]
+        elif "part 2" in sub_l or "conversations" in sub_l or "extract" in sub_l:
+            pick = [v for v in cands if v["id"].endswith("_b") and not v.get("transcript")]
+        elif not sub_l or "(" not in sub_l:
+            # Base section after an already-matched "(Extracts)" goes to "_a" if free
+            pick = [v for v in cands if v["id"].endswith("_a") and not v.get("transcript")]
+        if not pick:
+            pick = [v for v in cands if not v.get("transcript")]
+        if pick:
+            pick[0]["transcript"] = body
 
 
 # ---------------------------------------------------------------------------
@@ -575,6 +799,7 @@ def build_level(meta, source_root=None):
 
     # video
     video, vid_disk, vid_records, vid_pairs, vid_without = index_video(level_dir)
+    enrich_video_from_scripts(level_dir, video)
 
     # answer keys
     sb_map, wb_map, sb_key_file, wb_key_file = index_answer_keys(level_dir)

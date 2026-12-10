@@ -990,6 +990,8 @@ def find_jump_pins(boxes, offset, page_num, page_count, page_map_data=None,
         text = (b["text"] or "").strip()
         if not text or len(text) > JUMP_MAX_BOX_LEN:
             continue
+        if re.search(r"\b(?:go|open\s+your\s+books?)\s+(?:to|on)\s+page\s+\d+", text, re.I):
+            continue
         for pat in patterns:
             for m in pat.finditer(text):
                 printed = int(m.group(1))

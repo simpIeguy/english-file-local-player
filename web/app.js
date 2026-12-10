@@ -10,6 +10,7 @@
 
 import { PageAnnotations, TextBoxLayer, listLocalDrafts, removeLocalDraft } from "./overlay.js";
 import { apiFetch, getAdminToken, setAdminToken, setApiProfile } from "./api.js";
+import { clearBookText, updateBookText } from "./book_text.js";
 
 const BASE_SCALE = { 1: 2.0, 2: 1.5 }; // fixed raster resolution at 100%
 const HI_RES_SCALE = 2.8;              // swapped in when zoomed past 180% (bug 7)
@@ -130,6 +131,8 @@ const el = {
   vmClose: $("vm-close"),
   vmVideo: $("vm-video"),
   vmSubs: $("vm-subs"),
+  vmTranscriptBtn: $("vm-transcript-btn"),
+  vmTranscript: $("vm-transcript"),
   // Gate 14A: bookmarks + profiles
   bookmarkBtn: $("bookmark-btn"),
   profileBtn: $("profile-btn"),
@@ -230,6 +233,7 @@ let offPageDraft = null;
 let aspect = 0;
 let splitAspect = 0;
 let pendingPin = null;      // { media_type, media_id, label }
+let selectingPdfText = false;
 let hasTrack = false;
 let audioBarOpen = false;
 let audioMinimized = false;
@@ -242,6 +246,7 @@ let levelLoadSeq = 0;
 let libraryEpoch = 1;
 let currentVideo = null;
 let videoSubsOn = false;
+let videoTranscriptOn = false;
 let activeAudioId = null;
 let lastSplitBookKey = null;
 
@@ -1041,6 +1046,7 @@ function renderDraftBanner() {
 }
 
 function renderPages() {
+  clearBookText(el.pages);
   for (const a of annos) a.destroy();
   annos = [];
   for (const t of textLayers) t.destroy();
@@ -1078,7 +1084,9 @@ function renderPages() {
       if (!aspect && img.naturalHeight) { aspect = img.naturalWidth / img.naturalHeight; relayout(); }
     });
     on(img, "error", () => { status(`Failed to render ${state.book.toUpperCase()} page ${page}.`); });
-    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${baseScale}&v=${libraryEpoch}&r=2`;
+    const pageUrl = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}`;
+    img.src = `${pageUrl}?scale=${baseScale}&v=${libraryEpoch}&r=2`;
+    wrap.dataset.bookTextUrl = `${pageUrl}/text`;
     wrap.appendChild(img);
 
     const anno = new PageAnnotations(wrap, {
@@ -1117,6 +1125,7 @@ function renderPages() {
   refreshPageScaleObservers();
 
   status(shown ? "" : "No page to display.");
+  updatePdfTextPages();
   updatePager();
   relayout();
 }
@@ -1205,6 +1214,7 @@ function syncToolCursor() {
 }
 
 function setTool(tool) {
+  if (tool !== "cursor" && selectingPdfText) setPdfTextSelection(false);
   if (tool !== "cursor" && !state.drawVisible) setDrawVisible(true);
   state.tool = tool;
   for (const a of annos) a.setTool(tool);
@@ -1214,6 +1224,35 @@ function setTool(tool) {
   if (tool !== "cursor") finishAllTextEditing(false);
   if (pendingPin && tool !== "cursor") cancelPin();
   saveLocal();
+}
+
+function updatePdfTextPages() {
+  for (const root of [el.pages, el.splitPages]) {
+    for (const wrap of root.querySelectorAll("[data-book-text-url]")) {
+      updateBookText(wrap, selectingPdfText, status);
+    }
+  }
+}
+
+function setPdfTextSelection(enabled) {
+  if (enabled) {
+    cancelPin();
+    finishAllTextEditing();
+    setTool("cursor");
+    status("Drag to select page text, then press Ctrl+C.");
+  } else {
+    const selection = document.getSelection();
+    if (selection?.anchorNode?.parentElement?.closest(".pdf-page-text")) selection.removeAllRanges();
+    status("");
+  }
+  selectingPdfText = enabled;
+  el.viewer.classList.toggle("selecting-pdf-text", enabled);
+  const button = $("pdf-text-toggle");
+  if (button) {
+    button.classList.toggle("active", enabled);
+    button.setAttribute("aria-pressed", String(enabled));
+  }
+  updatePdfTextPages();
 }
 
 function onPageClick(event, wrap, anno, tlayer) {
@@ -1336,6 +1375,7 @@ async function onPinDelete(pin) {
 }
 
 function startPinPlacement(mediaType, mediaId, label) {
+  if (selectingPdfText) setPdfTextSelection(false);
   finishAllTextEditing();
   // FSM: entering pin mode resets any drawing/text tool and disables the svg
   state.tool = "cursor";
@@ -1546,11 +1586,39 @@ function toggleVideoSubtitles() {
   el.vmVideo.addEventListener("loadedmetadata", resume, { once: true });
 }
 
+function updateVideoTranscriptUI() {
+  const hasTr = !!(currentVideo && currentVideo.transcript);
+  if (el.vmTranscriptBtn) {
+    el.vmTranscriptBtn.classList.toggle("hidden", !hasTr);
+    el.vmTranscriptBtn.classList.toggle("active", hasTr && videoTranscriptOn);
+    el.vmTranscriptBtn.setAttribute("aria-expanded", hasTr && videoTranscriptOn ? "true" : "false");
+    el.vmTranscriptBtn.textContent = videoTranscriptOn ? "Transcript: ON" : "Transcript";
+  }
+  if (el.vmTranscript) {
+    const show = hasTr && videoTranscriptOn;
+    if (show && !el.vmTranscript.hasChildNodes()) {
+      el.vmTranscript.innerHTML = formatTranscriptHtml(currentVideo.transcript);
+    }
+    el.vmTranscript.classList.toggle("hidden", !show);
+    const box = el.videoModal ? el.videoModal.querySelector(".modal-box") : null;
+    if (box) box.classList.toggle("has-transcript", show);
+  }
+}
+
+function toggleVideoTranscript() {
+  if (!currentVideo || !currentVideo.transcript) return;
+  videoTranscriptOn = !videoTranscriptOn;
+  updateVideoTranscriptUI();
+}
+
 function openVideo(video) {
   currentVideo = video;
   videoSubsOn = false;
+  videoTranscriptOn = false;
   el.vmTitle.textContent = video.label || video.id;
   updateSubtitlesButton();
+  if (el.vmTranscript) el.vmTranscript.innerHTML = "";
+  updateVideoTranscriptUI();
   el.vmVideo.src = mediaUrl(video.rel_path);
   el.vmVideo.playbackRate = state.videoRate || 1.0;
   el.videoModal.classList.remove("hidden");
@@ -1564,7 +1632,10 @@ function closeVideo() {
   el.videoModal.classList.add("hidden");
   currentVideo = null;
   videoSubsOn = false;
+  videoTranscriptOn = false;
   updateSubtitlesButton();
+  updateVideoTranscriptUI();
+  if (el.vmTranscript) el.vmTranscript.innerHTML = "";
   if (el.vmVideo) {
     try { el.vmVideo.pause(); } catch (e) { /* ignore */ }
     try { el.vmVideo.currentTime = 0; } catch (e) { /* ignore */ }
@@ -1819,6 +1890,20 @@ function renderVideoPanel() {
     row.appendChild(btns);
     card.appendChild(row);
     on(card, "click", () => openVideo(v));
+    if (v.transcript) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Transcript";
+      on(details, "click", (e) => e.stopPropagation());
+      details.appendChild(summary);
+      const body = document.createElement("div");
+      body.className = "text-body transcript-body";
+      details.addEventListener("toggle", () => {
+        if (details.open && !body.hasChildNodes()) body.innerHTML = formatTranscriptHtml(v.transcript);
+      });
+      details.appendChild(body);
+      card.appendChild(details);
+    }
     el.tabVideo.appendChild(card);
   }
 
@@ -1991,6 +2076,10 @@ const SPEAKER_WORDS = new Set([
   "host", "hostess", "teacher", "student", "guide", "customer", "waiter",
   "waitress", "receptionist", "doctor", "passenger", "driver", "officer",
   "speaker", "voice", "shop", "assistant", "reporter", "journalist",
+  "male", "female",
+]);
+const NON_SPEAKER_COLON_WORDS = new Set([
+  "note", "example", "examples", "tip", "answers", "answer", "key", "part", "extract",
 ]);
 const SECTION_LETTERS = new Set(["G", "V", "P"]); // grammar / vocabulary / pronunciation
 
@@ -2002,11 +2091,18 @@ function isSpeakerToken(tok) {
 }
 
 function matchSpeaker(line) {
-  // Colon form: "Interviewer: text"
-  let m = line.match(/^([A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*)?):\s*(.+)$/);
+  // Colon form: "Interviewer: text" or proper names "Aasmah Mir: text"
+  let m = line.match(/^([A-Za-z][A-Za-z0-9'’-]*(?:\s+[A-Za-z][A-Za-z0-9'’-]*)?):\s*(.+)$/);
   if (m) {
     const words = m[1].trim().split(/\s+/);
     if (words.every((w) => isSpeakerToken(w) || SPEAKER_WORDS.has(w.toLowerCase()))) {
+      return { name: m[1].trim(), rest: m[2] };
+    }
+    if (
+      words.length <= 2
+      && words.every((w) => /^[A-Z][a-zA-Z'’-]*$/.test(w))
+      && !NON_SPEAKER_COLON_WORDS.has(words[0].toLowerCase())
+    ) {
       return { name: m[1].trim(), rest: m[2] };
     }
   }
@@ -2280,6 +2376,7 @@ function updateSplitPager() {
 }
 
 function renderSplitPages() {
+  clearBookText(el.splitPages);
   // Gate 7: detach the observer before destroying the split wraps; re-arm for
   // whatever survives/rebuilds at the end of each branch.
   pageScaleObserver.disconnect();
@@ -2312,12 +2409,15 @@ function renderSplitPages() {
   on(img, "load", () => {
     if (img.naturalHeight) { splitAspect = img.naturalWidth / img.naturalHeight; relayoutSplit(); }
   });
-  img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${book}/page/${state.splitPage}?scale=${scale}&v=${libraryEpoch}&r=2`;
+  const pageUrl = `/api/levels/${encodeURIComponent(state.levelId)}/books/${book}/page/${state.splitPage}`;
+  img.src = `${pageUrl}?scale=${scale}&v=${libraryEpoch}&r=2`;
+  wrap.dataset.bookTextUrl = `${pageUrl}/text`;
   wrap.appendChild(img);
   el.splitPages.appendChild(wrap);
   refreshPageScaleObservers();
   updateSplitPager();
   relayoutSplit();
+  updatePdfTextPages();
 }
 
 function desiredSplitScale() {
@@ -3389,6 +3489,7 @@ function wireEvents() {
 
   on(el.sidebarToggleBtn, "click", () => setSidebarCollapsed(!state.sidebarCollapsed));
   on(el.sidebarBackdrop, "click", () => setSidebarCollapsed(true));
+  on($("pdf-text-toggle"), "click", () => setPdfTextSelection(!selectingPdfText));
 
   on(el.toolModes, "click", (e) => {
     const btn = e.target.closest("button[data-tool]");
@@ -3512,6 +3613,7 @@ function wireEvents() {
 
   on(el.vmClose, "click", closeVideo);
   on(el.vmSubs, "click", toggleVideoSubtitles);
+  if (el.vmTranscriptBtn) on(el.vmTranscriptBtn, "click", toggleVideoTranscript);
   on(el.videoModal, "click", (e) => { if (e.target === el.videoModal) closeVideo(); });
   document.querySelectorAll("#video-modal .modal-controls button[data-rate]").forEach((btn) => {
     on(btn, "click", () => {
@@ -3680,6 +3782,7 @@ function onKeyDown(e) {
     if (!el.bookmarkModal.classList.contains("hidden")) { closeBookmarkModal(); return; }
     if (!el.profilesModal.classList.contains("hidden")) { closeProfiles(); return; }
     if (isPinning()) { cancelPin(); setTool("cursor"); return; }
+    if (selectingPdfText) { setPdfTextSelection(false); return; }
     if (finishAllTextEditing()) return;
     if (editableTarget(e.target) && typeof e.target.blur === "function") {
       e.target.blur();

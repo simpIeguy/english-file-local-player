@@ -53,6 +53,9 @@
     <span class="tb-sep" aria-hidden="true"></span>
 
     <div class="seg" id="mode-capsule" role="group" aria-label="Mode">
+      <button id="pdf-text-toggle" class="mode-btn" aria-pressed="false" title="Select and copy printed page text">
+        <span class="btn-text">Select text</span>
+      </button>
       <button id="draw-toggle" class="mode-btn" aria-controls="draw-toolbar" aria-pressed="false" title="Show / hide the drawing toolbar (✏)">
         <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
@@ -265,7 +268,7 @@
         <div id="setup-status" class="muted"></div>
       </div>
       <div class="modal-footer">
-        <span class="muted">English File Local Player <span class="app-ver">v1.3.5</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.6</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
       </div>
     </div>
   </div>
@@ -316,7 +319,7 @@
         <div id="profiles-admin-err" class="setup-error hidden"></div>
       </div>
       <div class="modal-footer">
-        <span class="muted">English File Local Player <span class="app-ver">v1.3.5</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.6</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
       </div>
     </div>
   </div>
@@ -357,7 +360,9 @@
         <button data-rate="1.0" class="active">1.0×</button>
         <button data-rate="1.25">1.25×</button>
         <button id="vm-subs" class="hidden">Subtitles: OFF</button>
+        <button id="vm-transcript-btn" class="hidden" aria-expanded="false" aria-controls="vm-transcript">Transcript</button>
       </div>
+      <div id="vm-transcript" class="text-body transcript-body vm-transcript hidden"></div>
     </div>
   </div>
 

@@ -693,16 +693,58 @@ export class PageAnnotations {
   addPin(pin) { this.pins.push(pin); this._renderPins(); }
   removePin(id) { this.pins = this.pins.filter((p) => p.id !== id); this._renderPins(); }
 
+  _layoutPinPositions() {
+    // Separate overlapping badges visually without mutating persisted pin coordinates.
+    const placed = this.pins.map((pin, idx) => ({
+      pin,
+      idx,
+      x: clamp(Number(pin.x) || 0, 0.03, 0.97),
+      y: clamp(Number(pin.y) || 0, 0.02, 0.98),
+      w: pin.media_type === "video" ? 0.145 : pin.media_type === "jump" ? 0.082 : 0.078,
+    }));
+    placed.sort((a, b) => (a.y - b.y) || (a.x - b.x) || (a.idx - b.idx));
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < placed.length; i++) {
+        for (let j = i + 1; j < placed.length; j++) {
+          const a = placed[i];
+          const b = placed[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const minDx = (a.w + b.w) * 0.52;
+          const minDy = 0.024;
+          if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+            if (Math.abs(dx) < 0.02 && Math.abs(dy) < 0.015) {
+              const shiftY = (minDy - Math.abs(dy)) * 0.55;
+              a.y = clamp(a.y - shiftY, 0.02, 0.98);
+              b.y = clamp(b.y + shiftY, 0.02, 0.98);
+            } else {
+              const dir = dx >= 0 ? 1 : -1;
+              const push = (minDx - Math.abs(dx)) * 0.52;
+              a.x = clamp(a.x - dir * push, 0.03, 0.97);
+              b.x = clamp(b.x + dir * push, 0.03, 0.97);
+            }
+          }
+        }
+      }
+    }
+    const byIdx = new Array(placed.length);
+    for (const item of placed) byIdx[item.idx] = item;
+    return byIdx;
+  }
+
   _renderPins() {
     this.pinsLayer.innerHTML = "";
-    for (const pin of this.pins) {
+    const positions = this._layoutPinPositions();
+    for (let i = 0; i < this.pins.length; i++) {
+      const pin = this.pins[i];
+      const pos = positions[i];
       const badge = document.createElement("button");
       badge.type = "button";
       const pinKind = pin.media_type === "video" ? "pin-video"
         : pin.media_type === "jump" ? "pin-jump" : "pin-audio";
       badge.className = "pin-badge " + pinKind;
-      badge.style.left = (pin.x * 100) + "%";
-      badge.style.top = (pin.y * 100) + "%";
+      badge.style.left = (pos.x * 100) + "%";
+      badge.style.top = (pos.y * 100) + "%";
       badge.dataset.pinId = pin.id;
       badge.dataset.mediaType = pin.media_type || "";
       badge.dataset.type = pin.media_type || "";
@@ -731,7 +773,7 @@ export class PageAnnotations {
         if (e.button != null && e.button !== 0) return;
         e.stopPropagation();
         if (this.getMode() !== "cursor") return;
-        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, bx: pin.x, by: pin.y, moved: false };
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, bx: pos.x, by: pos.y, moved: false };
         badge.classList.add("pin-dragging");
         if (badge.setPointerCapture) {
           try { badge.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }

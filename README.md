@@ -1,7 +1,7 @@
 # English File · Local Player
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20%7C%20macOS%20%7C%20Linux-blue)
-![Release](https://img.shields.io/badge/Release-v1.3.5-brightgreen)
+![Release](https://img.shields.io/badge/Release-v1.3.6-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Offline](https://img.shields.io/badge/100%25-Offline-informational)
 
@@ -10,21 +10,22 @@ An independent **100% offline Classroom Presentation Tool & local web player** f
 
 ---
 
-## Что нового в v1.3.5 / What's New in v1.3.5
+## Что нового в v1.3.6 / What's New in v1.3.6
 
-- **Компактный повтор реплики `A–B` в аудиоплеере / Compact A–B Phrase Repeat:** одной кнопкой **`A–B`** прямо в шапке плеера можно отметить начало (`A`), конец (`B`) и снять границы без открытия редактора; цикл сбрасывается при переключении трека, уровня или закрытии плеера (`<audio preload="metadata">` ускоряет доступ к длительности записи).
-- **Улучшение ввода пальцем и стилусом / Smooth Touch & Stylus Drawing:** в режиме рисования добавлено `touch-action: none` на слой разметки, чтобы жесты пальцем и пером рисовали штрихи вместо прокрутки страницы.
-- **Регрессионный контроль качества / Synthetic OCR, Portable & Perf Test Suite:** добавлены автономные регрессионные тесты (`tests/test_ocr_regression.py` и `tests/test_portable_and_input.py`) на неавторских синтетических PDF/MP3 — смешиваемые номера, нестандартные поля и повороты `90°`/`270°`, touch/stylus-ввод, время до первого рендера и пиковая память при масштабировании.
-- **Плюс всё из `v1.3.4`:** полная разметка пинами по всем 8 уровням, восстановление оффлайн-черновиков после закрытия вкладки, защита от конфликта двух устройств (`HTTP 409`) и атомарная переиндексация библиотеки.
+- **Выделение и копирование текста PDF (`Select text`) / PDF Text Selection:** новый режим выделения текста поверх страниц *Student's Book*, *Workbook* и *Teacher's Guide* с многоколоночной сортировкой чтения (`XY-cut`), поддержкой поворота страниц и приоритетом узких строк OCR при наложении (`Ctrl+C`, в `Split-View` и на обычных страницах).
+- **Транскрипты видео (`01`–`08`) / Video Transcripts:** во вкладке **Video** и прямо внутри окна видеоплеера (`Transcript`) добавлен просмотр расшифровок к роликам с подсветкой имён спикеров — автоматически подтягиваются из `CPT Extras/*.vtt` (`01`–`04`) и `*_Video.pdf` (`05`–`08`).
+- **Аудио-транскрипты и юниты из `CPT Extras` + совместимость библиотек / CPT Audio Enrichment & Library Compatibility:** уровни `01`–`04` дополнительно подхватывают недостающие аудио-субтитры `.vtt` и привязки к юнитам из `CPT Extras/info/content.json`, при этом сохранена полная обратная совместимость с оригинальной структурой папок (`Presentation Tool.7z`, без `CPT Extras`).
+- **Точность и разводка пинов / Pin Cleanup & Anti-Overlap Layout:** исправлены ложные/обрезанные переходы `↪ p.N` и добавлена автоматическая разводка накладывающихся соседних меток.
+- **Плюс всё из `v1.3.5`:** повтор реплики `A–B` в аудиоплеере, плавный touch/stylus-ввод (`touch-action: none`), полная разметка пинами по всем 8 уровням и оффлайн-черновики.
 
 [Подробный журнал изменений / Full changelog](docs/revision/CHANGELOG.md)
 
 ## Какой файл скачать / Quick Start
 
 - **Windows 10/11 (64-bit, без установки Python и без интернета / Portable):**
-  Скачайте **`EF_Local_Player_v1.3.5_Win64_Portable.zip`** из **[GitHub Releases](../../releases/latest)** → распакуйте → двойной клик по `Start_EF_Player.bat` (или `Start_LAN_Server.bat` для класса по Wi-Fi).
+  Скачайте **`EF_Local_Player_v1.3.6_Win64_Portable.zip`** из **[GitHub Releases](../../releases/latest)** → распакуйте → двойной клик по `Start_EF_Player.bat` (или `Start_LAN_Server.bat` для класса по Wi-Fi).
 - **macOS / Linux / Headless NAS (требуется Python 3.11+):**
-  Скачайте **`EF_Local_Player_v1.3.5_Mac_Linux.zip`** → распакуйте → выполните `sh setup_and_run.sh` (или `sh setup_and_run.sh --lan`).
+  Скачайте **`EF_Local_Player_v1.3.6_Mac_Linux.zip`** → распакуйте → выполните `sh setup_and_run.sh` (или `sh setup_and_run.sh --lan`).
 - В **⚙ Library Setup** выберите папку своих локальных материалов и нажмите **Scan & Index Library**.
 
 При обновлении остановите старый сервер, сделайте резервную копию папки `data/` и скопируйте её в новую распакованную папку перед первым запуском. / *Stop the old server and back up its `data/` folder before copying it into the new installation.*
@@ -104,8 +105,8 @@ python -m uvicorn src.server:app --host 127.0.0.1 --port 8765
 
 Готовые архивы сохраняются в `dist/`:
 
-- `EF_Local_Player_v1.3.4_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
-- `EF_Local_Player_v1.3.4_Mac_Linux.zip` — лёгкая сборка с исходниками и лаунчерами для macOS / Linux / Windows (без `runtime/`, требует Python 3.11+).
+- `EF_Local_Player_v1.3.6_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
+- `EF_Local_Player_v1.3.6_Mac_Linux.zip` — лёгкая сборка с исходниками и лаунчерами для macOS / Linux / Windows (без `runtime/`, требует Python 3.11+).
 
 ---
 

@@ -1,7 +1,7 @@
 {
   "03_pre_intermediate": {
     "from": "adf4213c8ba497c7",
-    "to": "43796ce67dc79d36",
+    "to": "7374058f4fbab921",
     "added": {
       "sb": {
         "10": [
@@ -53,13 +53,65 @@
         ],
         "104": [
           "ef5e_preint_rc_11and12_video"
+        ],
+        "38": [
+          "p_112"
+        ],
+        "41": [
+          "p_110"
+        ],
+        "54": [
+          "p_112"
+        ],
+        "98": [
+          "p_110"
+        ],
+        "100": [
+          "p_110"
         ]
       }
-    }
+    },
+    "retired": [
+      {
+        "book": "sb",
+        "page": 38,
+        "media_type": "jump",
+        "media_id": "p_12",
+        "label": "↪ p.11"
+      },
+      {
+        "book": "sb",
+        "page": 41,
+        "media_type": "jump",
+        "media_id": "p_2",
+        "label": "↪ p.1"
+      },
+      {
+        "book": "sb",
+        "page": 54,
+        "media_type": "jump",
+        "media_id": "p_12",
+        "label": "↪ p.11"
+      },
+      {
+        "book": "sb",
+        "page": 98,
+        "media_type": "jump",
+        "media_id": "p_11",
+        "label": "↪ p.10"
+      },
+      {
+        "book": "sb",
+        "page": 100,
+        "media_type": "jump",
+        "media_id": "p_2",
+        "label": "↪ p.1"
+      }
+    ]
   },
   "01_beginner": {
     "from": "27551aac6b6a90ac",
-    "to": "b463876c695e0e01",
+    "to": "7509596764cbdbb4",
     "added": {
       "sb": {
         "8": [
@@ -228,13 +280,39 @@
         ],
         "78": [
           "ef5e_beg_rc_11and12_video"
+        ],
+        "50": [
+          "p_81"
         ]
       }
-    }
+    },
+    "retired": [
+      {
+        "book": "sb",
+        "page": 11,
+        "media_type": "jump",
+        "media_id": "p_8",
+        "label": "↪ p.7"
+      },
+      {
+        "book": "sb",
+        "page": 14,
+        "media_type": "audio",
+        "media_id": "sb_2.1",
+        "label": "2.1"
+      },
+      {
+        "book": "sb",
+        "page": 50,
+        "media_type": "jump",
+        "media_id": "p_9",
+        "label": "↪ p.8"
+      }
+    ]
   },
   "02_elementary": {
     "from": "d47b50517a10bd4e",
-    "to": "ff024495cb994df5",
+    "to": "8a0eed80d8c069a3",
     "added": {
       "sb": {
         "12": [
@@ -269,6 +347,12 @@
         ],
         "104": [
           "ef5e_elem_rc_11and12_video"
+        ],
+        "22": [
+          "p_111"
+        ],
+        "44": [
+          "p_112"
         ]
       }
     },
@@ -283,11 +367,41 @@
           0.4533
         ]
       }
+    ],
+    "retired": [
+      {
+        "book": "sb",
+        "page": 22,
+        "media_type": "jump",
+        "media_id": "p_12",
+        "label": "↪ p.11"
+      },
+      {
+        "book": "sb",
+        "page": 44,
+        "media_type": "jump",
+        "media_id": "p_12",
+        "label": "↪ p.11"
+      },
+      {
+        "book": "sb",
+        "page": 128,
+        "media_type": "jump",
+        "media_id": "p_91",
+        "label": "↪ p.90"
+      },
+      {
+        "book": "sb",
+        "page": 159,
+        "media_type": "jump",
+        "media_id": "p_85",
+        "label": "↪ p.84"
+      }
     ]
   },
   "04_intermediate": {
     "from": "487f8e78772651cd",
-    "to": "c923c96d90e79517",
+    "to": "2467ef70b0d18560",
     "added": {
       "sb": {
         "165": [
@@ -311,6 +425,12 @@
         ],
         "108": [
           "ef5e_int_rc_9and10_video"
+        ],
+        "74": [
+          "p_111"
+        ],
+        "76": [
+          "p_171"
         ]
       }
     },
@@ -332,12 +452,26 @@
         "media_type": "video",
         "media_id": "ef5e_int_2b_1_listening_subtitles",
         "label": "2B · 1 Listening Subtitles"
+      },
+      {
+        "book": "sb",
+        "page": 74,
+        "media_type": "jump",
+        "media_id": "p_12",
+        "label": "↪ p.11"
+      },
+      {
+        "book": "sb",
+        "page": 76,
+        "media_type": "jump",
+        "media_id": "p_18",
+        "label": "↪ p.17"
       }
     ]
   },
   "05_intermediate_plus": {
     "from": "f2aad87f69d8422b",
-    "to": "9c6c1396ced71811",
+    "to": "30464e10803a82bf",
     "added": {
       "sb": {
         "18": [
@@ -417,13 +551,35 @@
           "sb_8.3",
           "sb_8.6",
           "sb_8.7"
+        ],
+        "31": [
+          "p_111"
+        ],
+        "34": [
+          "p_112"
         ]
       }
-    }
+    },
+    "retired": [
+      {
+        "book": "sb",
+        "page": 31,
+        "media_type": "jump",
+        "media_id": "p_12",
+        "label": "↪ p.10"
+      },
+      {
+        "book": "sb",
+        "page": 34,
+        "media_type": "jump",
+        "media_id": "p_13",
+        "label": "↪ p.11"
+      }
+    ]
   },
   "06_upper_intermediate": {
     "from": "1626cb48639d2486",
-    "to": "21bd509ee55b6774",
+    "to": "8b810ccf52d49bb4",
     "added": {
       "sb": {
         "18": [
@@ -510,13 +666,32 @@
         "165": [
           "sb_3.15",
           "sb_3.16"
+        ],
+        "40": [
+          "p_112"
         ]
       }
-    }
+    },
+    "retired": [
+      {
+        "book": "sb",
+        "page": 40,
+        "media_type": "jump",
+        "media_id": "p_13",
+        "label": "↪ p.11"
+      },
+      {
+        "book": "sb",
+        "page": 51,
+        "media_type": "jump",
+        "media_id": "p_10",
+        "label": "↪ p.8"
+      }
+    ]
   },
   "07_advanced": {
     "from": "e04af1957254c07a",
-    "to": "bdf0006e0d7dd60a",
+    "to": "c5fb3513717ff85f",
     "added": {
       "sb": {
         "17": [
@@ -610,9 +785,21 @@
         ],
         "180": [
           "sb_9.10"
+        ],
+        "16": [
+          "p_121"
         ]
       }
-    }
+    },
+    "retired": [
+      {
+        "book": "sb",
+        "page": 16,
+        "media_type": "jump",
+        "media_id": "p_13",
+        "label": "↪ p.12"
+      }
+    ]
   },
   "08_advanced_plus": {
     "from": "99a8f39b13a0c3a6",

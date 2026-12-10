@@ -344,6 +344,22 @@ button.active,
   position: absolute; inset: 0; z-index: 3;
   pointer-events: none;
 }
+.pdf-page-text {
+  position: absolute; inset: 0; z-index: 2;
+  pointer-events: none;
+}
+#viewer.selecting-pdf-text .annotation-layer {
+  pointer-events: none;
+}
+.pdf-page-text span {
+  position: absolute; display: block; width: max-content;
+  color: transparent; white-space: pre; transform-origin: 0 0;
+  pointer-events: auto; cursor: text; user-select: text;
+}
+.pdf-page-text span::selection {
+  background: rgba(68, 139, 255, .36);
+  color: transparent;
+}
 .pins-layer {
   position: absolute; inset: 0; z-index: 4;
   /* The layer itself must stay transparent to the mouse, otherwise this
@@ -833,8 +849,19 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 #vm-close,
 .modal-head button { position: relative; z-index: 9999; pointer-events: auto; }
 .modal-box video { position: relative; z-index: 1; width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
+.modal-box.has-transcript video { max-height: 46vh; }
 .modal-controls { display: flex; align-items: center; gap: 7px; margin-top: 9px; flex-wrap: wrap; }
 .modal-controls button { height: 27px; padding: 0 10px; }
+.modal-controls button.active { background: rgba(59,130,246,.2); border-color: var(--accent); color: var(--fg); }
+.vm-transcript {
+  margin-top: 10px;
+  padding: 10px 12px;
+  max-height: 28vh;
+  overflow-y: auto;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 
 /* ---------------------------------------------------------- library setup */
 .setup-box { width: min(560px, 92vw); }

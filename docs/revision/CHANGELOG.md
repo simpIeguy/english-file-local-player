@@ -1,3 +1,16 @@
+# v1.3.6
+
+Выпуск публикуется с готовой Windows x64 Portable сборкой (`EF_Local_Player_v1.3.6_Win64_Portable.zip`) и лёгким архивом для macOS / Linux (`EF_Local_Player_v1.3.6_Mac_Linux.zip`).
+
+## Выделение текста PDF (`Select text`), видео-транскрипты и совместимость
+
+- **Режим `Select text` поверх PDF (`#pdf-text-toggle`, `/api/levels/{id}/books/{book}/page/{n}/text`):** выделение и копирование (`Ctrl+C`) текста страниц *Student's Book*, *Workbook* и *Teacher's Guide* с многоколоночной сортировкой порядка чтения (`_sort_lines_reading_order`), поддержкой поворота, приоритетом узких строк OCR при наложении (`web/book_text.js`), работой в `Split-View` и честным статусом `restricted` / `no_text` при отсутствии разрешений или текстового слоя.
+- **Транскрипты к видео (`01`–`08`):** добавлено извлечение расшифровок видео из `Teacher's Resources/CPT Extras/**/subtitle/*.vtt` + `content.json` (`01`–`04`) и из `Video/*_Video.pdf` при наличии прав копирования (`05`–`08`), раскрывающийся блок `Transcript` в карточке вкладки `Video` (без случайного запуска плеера) и переключатель `Transcript` прямо в окне видеоплеера (`#video-modal`), плюс расширенное распознавание имён спикеров в `formatTranscriptHtml`.
+- **Аудио-субтитры и юниты из `CPT Extras` + совместимость библиотек:** `indexer_lower.py` автоматически подтягивает недостающие аудио-транскрипты `.vtt` и привязки к юнитам из `CPT Extras/info/content.json`, сохраняя полную совместимость со старой/оригинальной структурой папок (без `CPT Extras`, с `.7z`/`.doc` и без OCR).
+- **Точность и анти-наложение пинов:** исправлены ложные/обрезанные переходы `↪ p.N` (`src/default_pins.json`, `src/default_pin_upgrades.json`) и добавлена визуальная разводка накладывающихся соседних баблов (`_layoutPinPositions` в `web/overlay.js`).
+
+---
+
 # v1.3.5
 
 Выпуск публикуется с готовой Windows x64 Portable сборкой (`EF_Local_Player_v1.3.5_Win64_Portable.zip`) и лёгким архивом для macOS / Linux (`EF_Local_Player_v1.3.5_Mac_Linux.zip`).

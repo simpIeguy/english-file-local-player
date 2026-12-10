@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pymupdf
 
-from src import db, json_files, pdf_renderer
+from src import db, indexer, indexer_lower, json_files, pdf_renderer
 
 
 class RevisionTests(unittest.TestCase):
@@ -137,7 +137,7 @@ assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
         db.set_meta(db._pins_hash_key(level), upgrade["from"])
         db.delete_pin(first["id"])
         moved = db.update_pin(second["id"], 0.99, 0.98)
-        self.assertEqual(db.ensure_default_pins(level), 20)
+        self.assertEqual(db.ensure_default_pins(level), 25)
         self.assertEqual(db.ensure_default_pins(level), 0)
         current = db.list_pins(level, book, page)
         self.assertNotIn(first["media_id"], {pin["media_id"] for pin in current})
@@ -176,7 +176,7 @@ assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
                 if scenario == "duplicate":
                     db.create_pin(level, book, page, 0.8, 0.9, "video",
                                   move["media_id"], original["label"], profile)
-                self.assertEqual(db.ensure_default_pins(level, profile), 11)
+                self.assertEqual(db.ensure_default_pins(level, profile), 13)
                 actual = [(pin["x"], pin["y"]) for pin in db.list_pins(level, book, page, profile)
                           if pin["media_id"] == move["media_id"]]
                 expected = {
@@ -212,7 +212,7 @@ assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
                 if scenario == "duplicate":
                     db.create_pin(level, book, page, 0.8, 0.9, "video",
                                   retired["media_id"], retired["label"], profile)
-                self.assertEqual(db.ensure_default_pins(level, profile), 8)
+                self.assertEqual(db.ensure_default_pins(level, profile), 10)
                 pins = db.list_pins(level, book, page, profile)
                 self.assertIn(replacement, {pin["media_id"] for pin in pins})
                 current = [(pin["x"], pin["y"]) for pin in pins
@@ -234,9 +234,9 @@ assert _visible_units(manifest, None, False)[0]['sb_answer_key'] == 'fixture'
         db.init_db(conn)
 
         expectations = {
-            "05_intermediate_plus": ("sb", 76, 44, "sb_7.16"),
-            "06_upper_intermediate": ("sb", 45, 47, "sb_4.11"),
-            "07_advanced": ("sb", 44, 48, "sb_4.11"),
+            "05_intermediate_plus": ("sb", 76, 46, "sb_7.16"),
+            "06_upper_intermediate": ("sb", 45, 48, "sb_4.11"),
+            "07_advanced": ("sb", 44, 49, "sb_4.11"),
             "08_advanced_plus": ("sb", 44, 21, "sb_4.9"),
         }
         upgrades = json_files.read_index(db.DEFAULT_PIN_UPGRADES_PATH)
@@ -406,3 +406,252 @@ with TestClient(app) as cli:
     assert cli.get('/api/annotations/05_intermediate_plus/sb/1').json()['strokes'] == stroke
 """
         subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+    def test_page_text_columns_rotation_and_permissions(self):
+        # Two-column layout must read down left column before right column, even with a wide title.
+        cols_pdf = self.folder / "cols.pdf"
+        with pymupdf.open() as doc:
+            p = doc.new_page(width=600, height=800)
+            p.insert_text((40, 50), "UNIT 1A WIDE TITLE HEADER ACROSS PAGE")
+            p.insert_text((40, 120), "Left one alpha")
+            p.insert_text((340, 120), "Right one beta")
+            p.insert_text((40, 160), "Left two gamma")
+            p.insert_text((340, 160), "Right two delta")
+            # Rotated 90deg page
+            r = doc.new_page(width=200, height=400)
+            r.insert_text((40, 100), "Rotated line")
+            r.set_rotation(90)
+            # Blank page
+            doc.new_page(width=400, height=600)
+            doc.save(cols_pdf)
+
+        res_cols = pdf_renderer.page_text(cols_pdf, 1)
+        self.assertEqual(res_cols["status"], "available")
+        texts = [ln["text"].strip() for ln in res_cols["lines"]]
+        self.assertEqual(texts[0], "UNIT 1A WIDE TITLE HEADER ACROSS PAGE")
+        self.assertLess(texts.index("Left two gamma"), texts.index("Right one beta"))
+
+        res_rot = pdf_renderer.page_text(cols_pdf, 2)
+        self.assertEqual(res_rot["status"], "available")
+        self.assertEqual(res_rot["lines"][0]["angle"], 90)
+        self.assertTrue(all(0.0 <= v <= 1.0 for v in res_rot["lines"][0]["box"]))
+
+        res_blank = pdf_renderer.page_text(cols_pdf, 3)
+        self.assertEqual(res_blank, {"status": "no_text", "lines": []})
+
+        # Copy-restricted PDF must return status=restricted with no text lines
+        locked_pdf = self.folder / "locked.pdf"
+        with pymupdf.open() as doc:
+            doc.new_page().insert_text((50, 50), "Secret")
+            doc.save(
+                locked_pdf,
+                encryption=pymupdf.PDF_ENCRYPT_AES_128,
+                owner_pw="owner",
+                permissions=int(pymupdf.PDF_PERM_PRINT),
+            )
+        self.assertEqual(pdf_renderer.page_text(locked_pdf, 1), {"status": "restricted", "lines": []})
+
+        # API route test
+        lib = self.folder / "lib"
+        lvl = lib / "05. Intermediate Plus"
+        lvl.mkdir(parents=True)
+        (lvl / "Student's Book.pdf").write_bytes(cols_pdf.read_bytes())
+        data_dir = self.folder / "api_data"
+        data_dir.mkdir()
+        json_files.write_json(
+            data_dir / "manifests" / "05_intermediate_plus.json",
+            {
+                "level_id": "05_intermediate_plus",
+                "books": {"sb": {"rel_path": "05. Intermediate Plus/Student's Book.pdf", "pages": 3}},
+            },
+        )
+        env = dict(os.environ, EF_SOURCE_ROOT=str(lib), EF_DATA_DIR=str(data_dir),
+                   EF_STATE_DB=str(data_dir / "state.db"))
+        code = """
+from fastapi.testclient import TestClient
+from src.server import app
+with TestClient(app) as cli:
+    r1 = cli.get('/api/levels/05_intermediate_plus/books/sb/page/1/text')
+    assert r1.status_code == 200 and r1.json()['status'] == 'available'
+    r3 = cli.get('/api/levels/05_intermediate_plus/books/sb/page/3/text')
+    assert r3.status_code == 200 and r3.json()['status'] == 'no_text'
+"""
+        subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+    def test_lower_cpt_vtt_and_unit_enrichment(self):
+        vtt_file = self.folder / "sample.vtt"
+        vtt_file.write_text(
+            "\ufeffWEBVTT\n\n"
+            "NOTE editorial comment\nstill ignored\n\n"
+            "1\n00:00:00.100 --> 00:00:01.000\n"
+            "<v><b>M:</b></v> Hello &amp; welcome\n\n"
+            "2\n00:00:01.200 --> 00:00:02.000\n"
+            "<v><b>W:</b</v> /&#x0259;/\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            indexer_lower._parse_vtt_transcript(str(vtt_file)),
+            "M: Hello & welcome\nW: /\u0259/",
+        )
+
+        lvl = self.folder / "03. Pre-intermediate"
+        sub_dir = lvl / "Teacher's Resources" / "CPT Extras" / "wb" / "subtitle"
+        info_dir = lvl / "Teacher's Resources" / "CPT Extras" / "wb" / "info"
+        sub_dir.mkdir(parents=True)
+        info_dir.mkdir(parents=True)
+        (sub_dir / "track_02.vtt").write_bytes(vtt_file.read_bytes())
+        (sub_dir / "track_03_alt.vtt").write_text(
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFallback subtitle\n",
+            encoding="utf-8",
+        )
+        json_files.write_json(
+            info_dir / "content.json",
+            {
+                "pageInfo": [
+                    {"page": 6, "Audio": [{"file": "track_02.mp3", "subtitle": ["track_02.vtt"]}]},
+                    {"page": 8, "Audio": [{"file": "track_03.mp3", "subtitle": ["track_03_alt.vtt"]}]},
+                    {"page": 99, "Audio": [{"file": "track_99.mp3"}]},
+                ]
+            },
+        )
+        toc = {"1A": {"page": 5}, "1B": {"page": 7}}
+        entries = [
+            {
+                "rel_path": "03. Pre-intermediate/Audio/WB Audio/track_02.mp3",
+                "unit_id": None,
+                "transcript": None,
+            },
+            {
+                "rel_path": "03. Pre-intermediate/Audio/WB Audio/track_03.mp3",
+                "unit_id": "1A",
+                "transcript": "Existing PDF script",
+            },
+            {
+                "rel_path": "03. Pre-intermediate/Audio/WB Audio/track_03.mp3",
+                "unit_id": None,
+                "transcript": "   ",
+            },
+            {
+                "rel_path": "03. Pre-intermediate/Audio/WB Audio/track_99.mp3",
+                "unit_id": None,
+                "transcript": None,
+            },
+        ]
+        indexer_lower._enrich_audio_from_cpt(str(lvl), "wb", entries, toc)
+        self.assertEqual(entries[0]["unit_id"], "1A")
+        self.assertEqual(entries[0]["transcript"], "M: Hello & welcome\nW: /\u0259/")
+        self.assertEqual(entries[1]["unit_id"], "1A")
+        self.assertEqual(entries[1]["transcript"], "Existing PDF script")
+        self.assertEqual(entries[2]["unit_id"], "1B")
+        self.assertEqual(entries[2]["transcript"], "Fallback subtitle")
+        self.assertIsNone(entries[3]["unit_id"])
+        self.assertIsNone(entries[3]["transcript"])
+        # Missing CPT directory must be a safe no-op
+        indexer_lower._enrich_audio_from_cpt(str(lvl), "sb", entries[:1], toc)
+
+    def test_video_transcripts_and_library_compatibility(self):
+        # 1) Lower-level video transcript enrichment (direct VTT + content.json subtitle + fallback)
+        low_dir = self.folder / "01. Beginner"
+        sub_dir = low_dir / "Teacher's Resources" / "CPT Extras" / "sb" / "subtitle"
+        info_dir = low_dir / "Teacher's Resources" / "CPT Extras" / "sb" / "info"
+        sub_dir.mkdir(parents=True)
+        info_dir.mkdir(parents=True)
+        (sub_dir / "ef5e_beg_1a_1_listening.vtt").write_text(
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v><b>Interviewer:</b></v> Hello!\n",
+            encoding="utf-8",
+        )
+        (sub_dir / "ef5e_beg_1b_alt.vtt").write_text(
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nMapped video line\n",
+            encoding="utf-8",
+        )
+        json_files.write_json(
+            info_dir / "content.json",
+            {"pageInfo": [{"page": 7, "Video": [{"file": "ef5e_beg_1b_1_listening.mp4", "subtitle": ["ef5e_beg_1b_alt.vtt"]}]}]},
+        )
+        vid_entries = [
+            {"id": "ef5e_beg_1a_1_listening", "transcript": None},
+            {"id": "ef5e_beg_1b_1_listening", "transcript": None},
+            {"id": "ef5e_beg_2a_vocab", "transcript": None},
+        ]
+        indexer_lower._enrich_video_from_cpt(str(low_dir), vid_entries)
+        self.assertEqual(vid_entries[0]["transcript"], "Interviewer: Hello!")
+        self.assertEqual(vid_entries[1]["transcript"], "Mapped video line")
+        self.assertIsNone(vid_entries[2]["transcript"])
+
+        # 2) Upper-level Video.pdf parsing & permissions + old/new library compatibility
+        new_lib = self.folder / "new_lib"
+        old_lib = self.folder / "old_lib"
+        for lib_root, is_old in ((new_lib, False), (old_lib, True)):
+            lv5 = lib_root / "05. Intermediate Plus"
+            (lv5 / "Video").mkdir(parents=True)
+            with pymupdf.open() as doc:
+                doc.new_page().insert_text((50, 50), "SB 05")
+                doc.save(lv5 / "Student's Book.pdf")
+            for vid_name in (
+                "ef5e_intplus_1a_4_listening.mp4",
+                "ef5e_intplus_ce1_lead_in.mp4",
+                "ef5e_intplus_ce1_conversation.mp4",
+                "ef5e_intplus_rc_1and2_video.mp4",
+            ):
+                (lv5 / "Video" / vid_name).write_bytes(b"mp4")
+            with pymupdf.open() as vdoc:
+                pg = vdoc.new_page()
+                pg.insert_text((50, 70), "1A Listening & Speaking", fontsize=16, fontname="hebo")
+                pg.insert_text((50, 95), "Why did they call?", fontsize=10, fontname="hebo")
+                pg.insert_text((50, 115), "Interviewer   What is your name?", fontsize=10, fontname="helv")
+                pg.insert_text((50, 150), "Colloquial English 1", fontsize=16, fontname="hebo")
+                pg.insert_text((50, 175), "An interview with Joa (Lead-in)", fontsize=10, fontname="hebo")
+                pg.insert_text((50, 195), "Joa   Hi everyone.", fontsize=10, fontname="helv")
+                pg.insert_text((50, 220), "The Conversation", fontsize=10, fontname="hebo")
+                pg.insert_text((50, 240), "Tim   Interesting point.", fontsize=10, fontname="helv")
+                pg.insert_text((50, 275), "Revise and Check 1&2", fontsize=16, fontname="hebo")
+                pg.insert_text((50, 300), "Can you understand these people?", fontsize=10, fontname="hebo")
+                pg.insert_text((50, 320), "Male Speaker   Yes indeed.", fontsize=10, fontname="helv")
+                vpdf = lv5 / "Video" / "English_File_5th_Edition_Intermediate_Plus_Video.pdf"
+                if is_old:
+                    vdoc.save(
+                        vpdf,
+                        encryption=pymupdf.PDF_ENCRYPT_AES_128,
+                        owner_pw="owner",
+                        permissions=int(pymupdf.PDF_PERM_PRINT),
+                    )
+                    (lv5 / "legacy_test.doc").write_bytes(b"doc")
+                else:
+                    vdoc.save(vpdf)
+
+            # Lower level in both old (no CPT Extras) and new (with CPT Extras)
+            lv1 = lib_root / "01. Beginner"
+            (lv1 / "Video").mkdir(parents=True)
+            with pymupdf.open() as doc:
+                doc.new_page().insert_text((50, 50), "SB 01")
+                doc.save(lv1 / "Student's Book.pdf")
+            (lv1 / "Video" / "ef5e_beg_1a_1_listening.mp4").write_bytes(b"mp4")
+            if is_old:
+                (lv1 / "Presentation Tool.7z").write_bytes(b"7z")
+            else:
+                sdir = lv1 / "Teacher's Resources" / "CPT Extras" / "sb" / "subtitle"
+                sdir.mkdir(parents=True)
+                (sdir / "ef5e_beg_1a_1_listening.vtt").write_text(
+                    "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nBeginner line\n", encoding="utf-8"
+                )
+
+        with patch.object(indexer, "MANIFESTS_DIR", str(self.folder / "new_m")):
+            res_new = indexer.index_all_levels(new_lib)
+        self.assertEqual({x["level_id"] for x in res_new["indexed"]}, {"01_beginner", "05_intermediate_plus"})
+        m1_new = json_files.read_index(self.folder / "new_m" / "01_beginner.json")
+        m5_new = json_files.read_index(self.folder / "new_m" / "05_intermediate_plus.json")
+        self.assertEqual(m1_new["video"][0]["transcript"], "Beginner line")
+        by_id5 = {v["id"]: v for v in m5_new["video"]}
+        self.assertEqual(by_id5["ef5e_intplus_1a_4_listening"]["transcript"], "Interviewer: What is your name?")
+        self.assertEqual(by_id5["ef5e_intplus_ce1_lead_in"]["transcript"], "Joa: Hi everyone.")
+        self.assertEqual(by_id5["ef5e_intplus_ce1_conversation"]["transcript"], "Tim: Interesting point.")
+        self.assertEqual(by_id5["ef5e_intplus_rc_1and2_video"]["transcript"], "Male Speaker: Yes indeed.")
+
+        # Old library (encrypted PDF + missing CPT Extras + .7z/.doc) must still index cleanly
+        with patch.object(indexer, "MANIFESTS_DIR", str(self.folder / "old_m")):
+            res_old = indexer.index_all_levels(old_lib)
+        self.assertEqual({x["level_id"] for x in res_old["indexed"]}, {"01_beginner", "05_intermediate_plus"})
+        m1_old = json_files.read_index(self.folder / "old_m" / "01_beginner.json")
+        m5_old = json_files.read_index(self.folder / "old_m" / "05_intermediate_plus.json")
+        self.assertIsNone(m1_old["video"][0]["transcript"])
+        self.assertTrue(all(v["transcript"] is None for v in m5_old["video"]))

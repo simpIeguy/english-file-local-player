@@ -47,6 +47,8 @@ Differences from 05..08 that this module handles (all evidence-based, see
 
 from __future__ import annotations
 
+import html
+import json
 import os
 import re
 import warnings
@@ -519,6 +521,135 @@ def scan_audio_seq(directory, book, seq_re):
     return entries, unmatched, disk
 
 
+_VTT_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>|</b</v>")
+_VTT_BLOCK_SPLIT_RE = re.compile(r"\r?\n\s*\r?\n")
+
+
+def _parse_vtt_transcript(vtt_path):
+    """Parse a WebVTT subtitle file into plain speaker/dialogue lines."""
+    with open(vtt_path, "r", encoding="utf-8-sig") as f:
+        raw = f.read()
+    lines_out = []
+    for block in _VTT_BLOCK_SPLIT_RE.split(raw):
+        block_lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not block_lines:
+            continue
+        if block_lines[0].startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
+            continue
+        arrow_idx = next((i for i, ln in enumerate(block_lines) if "-->" in ln), None)
+        if arrow_idx is None:
+            continue
+        for ln in block_lines[arrow_idx + 1 :]:
+            text = html.unescape(_VTT_TAG_RE.sub("", ln))
+            text = clean_readable_text(text).strip()
+            if text:
+                lines_out.append(text)
+    return "\n".join(lines_out).strip() or None
+
+
+def _load_cpt_extras(level_dir, book, media_key="Audio"):
+    """Return ``(vtt_paths, sub_map, page_map)`` for ``CPT Extras/<book>``."""
+    cpt_dir = os.path.join(level_dir, "Teacher's Resources", "CPT Extras", book)
+    if not os.path.isdir(cpt_dir):
+        return {}, {}, {}
+
+    vtt_paths = {}
+    sub_dir = os.path.join(cpt_dir, "subtitle")
+    if os.path.isdir(sub_dir):
+        for fn in sorted(os.listdir(sub_dir)):
+            if fn.lower().endswith(".vtt"):
+                vtt_paths[os.path.splitext(fn)[0].casefold()] = os.path.join(sub_dir, fn)
+
+    sub_map = {}
+    page_map = {}
+    content_path = os.path.join(cpt_dir, "info", "content.json")
+    if os.path.isfile(content_path):
+        with open(content_path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        for page_entry in data.get("pageInfo") or []:
+            if not isinstance(page_entry, dict):
+                continue
+            page_num = page_entry.get("page")
+            for media_obj in page_entry.get(media_key) or []:
+                if not isinstance(media_obj, dict):
+                    continue
+                media_file = media_obj.get("file")
+                if not isinstance(media_file, str) or not media_file:
+                    continue
+                media_stem = os.path.splitext(os.path.basename(media_file))[0].casefold()
+                if isinstance(page_num, int):
+                    page_map.setdefault(media_stem, page_num)
+                subs = media_obj.get("subtitle")
+                if isinstance(subs, list) and subs and isinstance(subs[0], str) and subs[0]:
+                    sub_stem = os.path.splitext(os.path.basename(subs[0]))[0].casefold()
+                    sub_map.setdefault(media_stem, sub_stem)
+    return vtt_paths, sub_map, page_map
+
+
+def _unit_for_page(page_num, toc_map):
+    """Map a 1-based book PDF page to its unit using sorted lesson start pages."""
+    if not toc_map or not isinstance(page_num, int):
+        return None
+    starts = sorted(
+        (info["page"], uid)
+        for uid, info in toc_map.items()
+        if _is_unit_id(uid) and isinstance(info, dict) and isinstance(info.get("page"), int)
+    )
+    if not starts or page_num < starts[0][0] or page_num > starts[-1][0] + 4:
+        return None
+    matched = None
+    for start_page, uid in starts:
+        if start_page <= page_num:
+            matched = uid
+        else:
+            break
+    return matched
+
+
+def _enrich_audio_from_cpt(level_dir, book, entries, toc_map):
+    """Populate missing ``unit_id`` and ``transcript`` values from CPT Extras."""
+    vtt_paths, audio_sub_map, audio_page_map = _load_cpt_extras(level_dir, book)
+    if not (vtt_paths or audio_page_map):
+        return
+    for entry in entries:
+        stem = os.path.splitext(os.path.basename(entry["rel_path"]))[0].casefold()
+        if not entry.get("unit_id"):
+            page_num = audio_page_map.get(stem)
+            if page_num is not None:
+                uid = _unit_for_page(page_num, toc_map)
+                if uid:
+                    entry["unit_id"] = uid
+        if not (entry.get("transcript") or "").strip():
+            vtt_path = vtt_paths.get(stem) or vtt_paths.get(audio_sub_map.get(stem, ""))
+            if vtt_path:
+                text = _parse_vtt_transcript(vtt_path)
+                if text:
+                    entry["transcript"] = text
+
+
+def _enrich_video_from_cpt(level_dir, video_entries):
+    """Populate ``transcript`` for lower-level videos from CPT Extras ``.vtt`` files."""
+    if not video_entries:
+        return
+    vtt_paths = {}
+    video_sub_map = {}
+    for book in ("sb", "wb"):
+        vtts, smap, _pmap = _load_cpt_extras(level_dir, book, media_key="Video")
+        vtt_paths.update(vtts)
+        video_sub_map.update(smap)
+    if not vtt_paths:
+        return
+    for entry in video_entries:
+        if (entry.get("transcript") or "").strip():
+            continue
+        stem = entry["id"].casefold()
+        vtt_path = vtt_paths.get(stem) or vtt_paths.get(video_sub_map.get(stem, ""))
+        if vtt_path:
+            text = _parse_vtt_transcript(vtt_path)
+            if text:
+                entry["transcript"] = text
+
+
 # ---------------------------------------------------------------------------
 # Answer keys
 # ---------------------------------------------------------------------------
@@ -631,7 +762,7 @@ def build_level(meta, source_root=None):
     wb_all.update(_outline_pe(wb_pdf))
 
     # ---- Student Book audio: unit + transcript per label ------------------
-    if meta.get("sb_script_rel"):
+    if meta.get("sb_script_rel") and os.path.isfile(os.path.join(level_dir, meta["sb_script_rel"])):
         sb_script_pdf = os.path.join(level_dir, meta["sb_script_rel"])
         parsed, orphan = idx.parse_script_pdf(sb_script_pdf)
         sb_lmap = idx.label_map_of(parsed, orphan)
@@ -657,7 +788,7 @@ def build_level(meta, source_root=None):
 
     # ---- Workbook audio: unit + transcript per label ----------------------
     wb_lmap = {}
-    if meta.get("wb_script_rel"):
+    if meta.get("wb_script_rel") and os.path.isfile(os.path.join(level_dir, meta["wb_script_rel"])):
         wb_script_pdf = os.path.join(level_dir, meta["wb_script_rel"])
         parsed, orphan = idx.parse_script_pdf(wb_script_pdf)
         wb_lmap = idx.label_map_of(parsed, orphan)
@@ -700,8 +831,13 @@ def build_level(meta, source_root=None):
         wb_audio.sort(key=lambda e: (e["file_num"], e["track_num"]))
         wb_disk += len(stray_routed)
 
+    # Fallback: fill missing unit_ids and transcripts from CPT Extras when present.
+    _enrich_audio_from_cpt(level_dir, "sb", sb_audio, sb_all)
+    _enrich_audio_from_cpt(level_dir, "wb", wb_audio, wb_all)
+
     # ---- video ------------------------------------------------------------
     video, vid_disk, vid_records, vid_pairs, vid_without = index_video_lower(level_dir)
+    _enrich_video_from_cpt(level_dir, video)
 
     # ---- answer keys ------------------------------------------------------
     wb_key_file = find_wb_key(level_dir)

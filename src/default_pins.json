@@ -256,13 +256,6 @@
           "label": "↪ p.118"
         },
         {
-          "x": 0.6765,
-          "y": 0.6726,
-          "media_type": "jump",
-          "media_id": "p_8",
-          "label": "↪ p.7"
-        },
-        {
           "x": 0.523,
           "y": 0.8356,
           "media_type": "audio",
@@ -387,13 +380,6 @@
         }
       ],
       "14": [
-        {
-          "x": 0.094,
-          "y": 0.0889,
-          "media_type": "audio",
-          "media_id": "sb_2.1",
-          "label": "2.1"
-        },
         {
           "x": 0.6101,
           "y": 0.2463,
@@ -1525,13 +1511,6 @@
           "label": "8.7"
         },
         {
-          "x": 0.6382,
-          "y": 0.7974,
-          "media_type": "jump",
-          "media_id": "p_9",
-          "label": "↪ p.8"
-        },
-        {
           "x": 0.6827,
           "y": 0.7974,
           "media_type": "jump",
@@ -1551,6 +1530,13 @@
           "media_type": "audio",
           "media_id": "sb_8.9",
           "label": "8.9"
+        },
+        {
+          "x": 0.6382,
+          "y": 0.7974,
+          "media_type": "jump",
+          "media_id": "p_81",
+          "label": "↪ p.80"
         }
       ],
       "51": [
@@ -3806,13 +3792,6 @@
           "label": "↪ p.105"
         },
         {
-          "x": 0.5621,
-          "y": 0.2993,
-          "media_type": "jump",
-          "media_id": "p_12",
-          "label": "↪ p.11"
-        },
-        {
           "x": 0.551,
           "y": 0.4195,
           "media_type": "video",
@@ -3832,6 +3811,13 @@
           "media_type": "jump",
           "media_id": "p_117",
           "label": "↪ p.116"
+        },
+        {
+          "x": 0.5621,
+          "y": 0.2993,
+          "media_type": "jump",
+          "media_id": "p_111",
+          "label": "↪ p.110"
         }
       ],
       "25": [
@@ -4416,13 +4402,6 @@
           "label": "↪ p.106"
         },
         {
-          "x": 0.6541,
-          "y": 0.6315,
-          "media_type": "jump",
-          "media_id": "p_12",
-          "label": "↪ p.11"
-        },
-        {
           "x": 0.5741,
           "y": 0.7107,
           "media_type": "audio",
@@ -4435,6 +4414,13 @@
           "media_type": "audio",
           "media_id": "sb_5.12",
           "label": "5.12"
+        },
+        {
+          "x": 0.6541,
+          "y": 0.6315,
+          "media_type": "jump",
+          "media_id": "p_112",
+          "label": "↪ p.111"
         }
       ],
       "45": [
@@ -5942,15 +5928,7 @@
           "label": "↪ p.101"
         }
       ],
-      "128": [
-        {
-          "x": 0.1799,
-          "y": 0.6837,
-          "media_type": "jump",
-          "media_id": "p_91",
-          "label": "↪ p.90"
-        }
-      ],
+      "128": [],
       "133": [
         {
           "x": 0.399,
@@ -6599,13 +6577,6 @@
         }
       ],
       "159": [
-        {
-          "x": 0.1939,
-          "y": 0.1733,
-          "media_type": "jump",
-          "media_id": "p_85",
-          "label": "↪ p.84"
-        },
         {
           "x": 0.0893,
           "y": 0.3995,
@@ -7748,13 +7719,6 @@
           "label": "4C · 4 Pronunciation"
         },
         {
-          "x": 0.5521,
-          "y": 0.4063,
-          "media_type": "jump",
-          "media_id": "p_12",
-          "label": "↪ p.11"
-        },
-        {
           "x": 0.5509,
           "y": 0.4649,
           "media_type": "video",
@@ -7767,6 +7731,13 @@
           "media_type": "jump",
           "media_id": "p_141",
           "label": "↪ p.140"
+        },
+        {
+          "x": 0.5521,
+          "y": 0.4063,
+          "media_type": "jump",
+          "media_id": "p_112",
+          "label": "↪ p.111"
         }
       ],
       "41": [
@@ -7774,8 +7745,8 @@
           "x": 0.427,
           "y": 0.5274,
           "media_type": "jump",
-          "media_id": "p_2",
-          "label": "↪ p.1"
+          "media_id": "p_110",
+          "label": "↪ p.109"
         }
       ],
       "42": [
@@ -8145,13 +8116,6 @@
           "label": "↪ p.105"
         },
         {
-          "x": 0.1134,
-          "y": 0.3889,
-          "media_type": "jump",
-          "media_id": "p_12",
-          "label": "↪ p.11"
-        },
-        {
           "x": 0.5462,
           "y": 0.3946,
           "media_type": "audio",
@@ -8178,6 +8142,13 @@
           "media_type": "audio",
           "media_id": "sb_6.15",
           "label": "6.15"
+        },
+        {
+          "x": 0.1134,
+          "y": 0.3889,
+          "media_type": "jump",
+          "media_id": "p_112",
+          "label": "↪ p.111"
         }
       ],
       "57": [
@@ -9195,18 +9166,18 @@
           "label": "12.2"
         },
         {
-          "x": 0.8095,
-          "y": 0.8467,
-          "media_type": "jump",
-          "media_id": "p_11",
-          "label": "↪ p.10"
-        },
-        {
           "x": 0.2723,
           "y": 0.9485,
           "media_type": "jump",
           "media_id": "p_157",
           "label": "↪ p.156"
+        },
+        {
+          "x": 0.8095,
+          "y": 0.8467,
+          "media_type": "jump",
+          "media_id": "p_110",
+          "label": "↪ p.109"
         }
       ],
       "99": [
@@ -9241,13 +9212,6 @@
       ],
       "100": [
         {
-          "x": 0.5312,
-          "y": 0.6493,
-          "media_type": "jump",
-          "media_id": "p_2",
-          "label": "↪ p.1"
-        },
-        {
           "x": 0.0946,
           "y": 0.668,
           "media_type": "audio",
@@ -9260,6 +9224,13 @@
           "media_type": "jump",
           "media_id": "p_127",
           "label": "↪ p.126"
+        },
+        {
+          "x": 0.5312,
+          "y": 0.6493,
+          "media_type": "jump",
+          "media_id": "p_110",
+          "label": "↪ p.109"
         }
       ],
       "101": [
@@ -11636,13 +11607,6 @@
           "label": "↪ p.153"
         },
         {
-          "x": 0.6133,
-          "y": 0.2252,
-          "media_type": "jump",
-          "media_id": "p_12",
-          "label": "↪ p.11"
-        },
-        {
           "x": 0.6683,
           "y": 0.2252,
           "media_type": "jump",
@@ -11655,6 +11619,13 @@
           "media_type": "audio",
           "media_id": "sb_7.13",
           "label": "7.13"
+        },
+        {
+          "x": 0.6133,
+          "y": 0.2252,
+          "media_type": "jump",
+          "media_id": "p_111",
+          "label": "↪ p.110"
         }
       ],
       "75": [
@@ -11689,18 +11660,18 @@
           "label": "7B · 4a Vocabulary"
         },
         {
-          "x": 0.5382,
-          "y": 0.7874,
-          "media_type": "jump",
-          "media_id": "p_18",
-          "label": "↪ p.17"
-        },
-        {
           "x": 0.6084,
           "y": 0.923,
           "media_type": "jump",
           "media_id": "p_127",
           "label": "↪ p.126"
+        },
+        {
+          "x": 0.5382,
+          "y": 0.7874,
+          "media_type": "jump",
+          "media_id": "p_171",
+          "label": "↪ p.170"
         }
       ],
       "77": [
@@ -13709,18 +13680,18 @@
           "label": "3A · 3 Listening"
         },
         {
-          "x": 0.3928,
-          "y": 0.8544,
-          "media_type": "jump",
-          "media_id": "p_12",
-          "label": "↪ p.10"
-        },
-        {
           "x": 0.4528,
           "y": 0.8544,
           "media_type": "jump",
           "media_id": "p_116",
           "label": "↪ p.114"
+        },
+        {
+          "x": 0.3928,
+          "y": 0.8544,
+          "media_type": "jump",
+          "media_id": "p_111",
+          "label": "↪ p.109"
         }
       ],
       "32": [
@@ -13790,18 +13761,18 @@
           "label": "3.11"
         },
         {
-          "x": 0.1078,
-          "y": 0.9367,
-          "media_type": "jump",
-          "media_id": "p_13",
-          "label": "↪ p.11"
-        },
-        {
           "x": 0.1628,
           "y": 0.9367,
           "media_type": "jump",
           "media_id": "p_117",
           "label": "↪ p.115"
+        },
+        {
+          "x": 0.1078,
+          "y": 0.9367,
+          "media_type": "jump",
+          "media_id": "p_112",
+          "label": "↪ p.110"
         }
       ],
       "35": [
@@ -16644,8 +16615,8 @@
           "x": 0.7879,
           "y": 0.2104,
           "media_type": "jump",
-          "media_id": "p_13",
-          "label": "↪ p.11"
+          "media_id": "p_112",
+          "label": "↪ p.110"
         }
       ],
       "41": [
@@ -16832,13 +16803,6 @@
           "media_type": "audio",
           "media_id": "sb_5.7",
           "label": "5.7"
-        },
-        {
-          "x": 0.1565,
-          "y": 0.7681,
-          "media_type": "jump",
-          "media_id": "p_10",
-          "label": "↪ p.8"
         }
       ],
       "52": [
@@ -18961,8 +18925,8 @@
           "x": 0.611,
           "y": 0.937,
           "media_type": "jump",
-          "media_id": "p_13",
-          "label": "↪ p.12"
+          "media_id": "p_121",
+          "label": "↪ p.120"
         }
       ],
       "17": [

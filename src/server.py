@@ -26,7 +26,7 @@ except ImportError:  # standalone scripts
 
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -523,14 +523,7 @@ def calibrate(level_id: str, body: CalibrateBody, request: Request) -> dict:
 # ---------------------------------------------------------------------------
 # Page rendering
 # ---------------------------------------------------------------------------
-@app.get("/api/levels/{level_id}/books/{book}/page/{page_num}")
-def book_page(
-    level_id: str,
-    book: str,
-    page_num: int,
-    request: Request,
-    scale: float = Query(default=pdf_renderer.DEFAULT_SCALE),
-) -> Response:
+def _book_page_path(level_id: str, book: str, request: Request):
     if book not in BOOK_KEYS:
         raise HTTPException(status_code=400, detail="unknown book")
     # Gate 14B: the Teacher's Guide itself is part of the lock.
@@ -543,7 +536,18 @@ def book_page(
     info = (manifest.get("books") or {}).get(book)
     if not info or not info.get("rel_path"):
         raise HTTPException(status_code=404, detail="book not available")
-    pdf_path = _safe_source_path(info["rel_path"])
+    return _safe_source_path(info["rel_path"])
+
+
+@app.get("/api/levels/{level_id}/books/{book}/page/{page_num}")
+def book_page(
+    level_id: str,
+    book: str,
+    page_num: int,
+    request: Request,
+    scale: float = Query(default=pdf_renderer.DEFAULT_SCALE),
+) -> Response:
+    pdf_path = _book_page_path(level_id, book, request)
     try:
         data = pdf_renderer.render_page_jpeg(pdf_path, page_num, scale)
     except ValueError as exc:
@@ -553,6 +557,16 @@ def book_page(
         media_type="image/jpeg",
         headers={"Cache-Control": "no-store" if book == "tg" else "private, max-age=3600"},
     )
+
+
+@app.get("/api/levels/{level_id}/books/{book}/page/{page_num}/text")
+def book_page_text(level_id: str, book: str, page_num: int, request: Request) -> JSONResponse:
+    pdf_path = _book_page_path(level_id, book, request)
+    try:
+        text = pdf_renderer.page_text(pdf_path, page_num)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse(text, headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------
