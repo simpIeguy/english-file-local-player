@@ -1,7 +1,7 @@
 # English File · Local Player
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20%7C%20macOS%20%7C%20Linux-blue)
-![Release](https://img.shields.io/badge/Release-v1.3.6-brightgreen)
+![Release](https://img.shields.io/badge/Release-v1.3.7-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Offline](https://img.shields.io/badge/100%25-Offline-informational)
 
@@ -10,23 +10,26 @@ An independent **100% offline Classroom Presentation Tool & local web player** f
 
 ---
 
-## Что нового в v1.3.6 / What's New in v1.3.6
+## Что нового в v1.3.7 / What's New in v1.3.7
 
-- **Выделение и копирование текста PDF (`Select text`) / PDF Text Selection:** новый режим выделения текста поверх страниц *Student's Book*, *Workbook* и *Teacher's Guide* с многоколоночной сортировкой чтения (`XY-cut`), поддержкой поворота страниц и приоритетом узких строк OCR при наложении (`Ctrl+C`, в `Split-View` и на обычных страницах).
-- **Транскрипты видео (`01`–`08`) / Video Transcripts:** во вкладке **Video** и прямо внутри окна видеоплеера (`Transcript`) добавлен просмотр расшифровок к роликам с подсветкой имён спикеров — автоматически подтягиваются из `CPT Extras/*.vtt` (`01`–`04`) и `*_Video.pdf` (`05`–`08`).
-- **Аудио-транскрипты и юниты из `CPT Extras` + совместимость библиотек / CPT Audio Enrichment & Library Compatibility:** уровни `01`–`04` дополнительно подхватывают недостающие аудио-субтитры `.vtt` и привязки к юнитам из `CPT Extras/info/content.json`, при этом сохранена полная обратная совместимость с оригинальной структурой папок (`Presentation Tool.7z`, без `CPT Extras`).
-- **Точность и разводка пинов / Pin Cleanup & Anti-Overlap Layout:** исправлены ложные/обрезанные переходы `↪ p.N` и добавлена автоматическая разводка накладывающихся соседних меток.
-- **Плюс всё из `v1.3.5`:** повтор реплики `A–B` в аудиоплеере, плавный touch/stylus-ввод (`touch-action: none`), полная разметка пинами по всем 8 уровням и оффлайн-черновики.
+- Прежняя библиотека восстанавливается после прерванной смены индекса. / Recover the previous library after an interrupted switch.
+- Сохранение штрихов и сброс пинов устойчивее к конфликтам и ошибкам записи. / Safer drawing saves, conflict handling and pin resets.
+- Удаление профилей в LAN доступно хосту и администратору после ввода PIN. / LAN profile deletion requires the host or a PIN-unlocked administrator.
+- Split-View быстрее пересчитывает размеры, а на узком экране разделитель перемещается по вертикали. / Split-View coalesces layout updates and supports vertical dragging on narrow screens.
 
 [Подробный журнал изменений / Full changelog](docs/revision/CHANGELOG.md)
 
 ## Какой файл скачать / Quick Start
 
 - **Windows 10/11 (64-bit, без установки Python и без интернета / Portable):**
-  Скачайте **`EF_Local_Player_v1.3.6_Win64_Portable.zip`** из **[GitHub Releases](../../releases/latest)** → распакуйте → двойной клик по `Start_EF_Player.bat` (или `Start_LAN_Server.bat` для класса по Wi-Fi).
+  Скачайте **`EF_Local_Player_v1.3.7_Win64_Portable.zip`** из **[GitHub Releases](../../releases/latest)** → распакуйте → двойной клик по `Start_EF_Player.bat` (или `Start_LAN_Server.bat` для класса по Wi-Fi).
 - **macOS / Linux / Headless NAS (требуется Python 3.11+):**
-  Скачайте **`EF_Local_Player_v1.3.6_Mac_Linux.zip`** → распакуйте → выполните `sh setup_and_run.sh` (или `sh setup_and_run.sh --lan`).
+  Скачайте **`EF_Local_Player_v1.3.7_Mac_Linux.zip`** → распакуйте → выполните `bash setup_and_run.sh` (или `bash setup_and_run.sh --lan`).
 - В **⚙ Library Setup** выберите папку своих локальных материалов и нажмите **Scan & Index Library**.
+
+**Профили в LAN.** Ученик может создавать и выбирать профили. Удалять их вместе с прогрессом можно на компьютере с сервером или после ввода Admin PIN в окне Profiles. PIN показан в консоли LAN-сервера. Профиль Default защищён от удаления. Параметр `EF_ALLOW_REMOTE_SETUP=1` разрешает удалённую настройку, но для удаления профиля с другого устройства всё равно нужен PIN. Профили разделяют прогресс, доступ к выбору профиля остаётся общим.
+
+**Смена библиотеки.** Если существующая папка задана через `EF_SOURCE_ROOT`, для переключения на другую библиотеку измените или уберите эту переменную и перезапустите сервер. Пустое сканирование сохраняет предыдущий индекс. При ошибке чтения `data/app_settings.json` приложение блокирует изменение настроек и скрывает преподавательские материалы от удалённых клиентов. Проверьте доступ к файлу или восстановите его из резервной копии. Перед восстановлением остановите сервер и сохраните копию текущего файла.
 
 При обновлении остановите старый сервер, сделайте резервную копию папки `data/` и скопируйте её в новую распакованную папку перед первым запуском. / *Stop the old server and back up its `data/` folder before copying it into the new installation.*
 
@@ -84,7 +87,7 @@ An independent **100% offline Classroom Presentation Tool & local web player** f
 setup_and_run.bat
 
 # macOS / Linux (создаст .venv, поставит зависимости и откроет браузер)
-sh setup_and_run.sh
+bash setup_and_run.sh
 ```
 
 Или вручную (Windows / Linux / macOS, Python 3.11+):
@@ -97,6 +100,17 @@ pip install -r requirements.txt
 python -m uvicorn src.server:app --host 127.0.0.1 --port 8765
 ```
 
+### Тесты / Tests
+
+Установите тестовые зависимости в активированную проектную `.venv` и запустите проверки из корня проекта.
+
+```bash
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests -v
+```
+
+Браузерные проверки используют Chrome, Chromium или Edge. Тест холодного старта Portable выполняется на Windows при наличии архива в `dist/`.
+
 ### Локальная сборка (Windows x64) / Build a local Portable Bundle
 
 ```bash
@@ -105,8 +119,8 @@ python -m uvicorn src.server:app --host 127.0.0.1 --port 8765
 
 Готовые архивы сохраняются в `dist/`:
 
-- `EF_Local_Player_v1.3.6_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
-- `EF_Local_Player_v1.3.6_Mac_Linux.zip` — лёгкая сборка с исходниками и лаунчерами для macOS / Linux / Windows (без `runtime/`, требует Python 3.11+).
+- `EF_Local_Player_v1.3.7_Win64_Portable.zip` — «толстая» сборка для Windows x64 (со встроенным Python, без установки);
+- `EF_Local_Player_v1.3.7_Mac_Linux.zip` — лёгкая сборка с исходниками и лаунчерами для macOS / Linux / Windows (без `runtime/`, требует Python 3.11+).
 
 ---
 

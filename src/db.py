@@ -30,6 +30,7 @@ import os
 import secrets
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -338,6 +339,19 @@ def _norm_profile(profile_id) -> str:
     return value or DEFAULT_PROFILE_ID
 
 
+class ProfileDeletedError(Exception):
+    """The selected profile disappeared before a write acquired the DB lock."""
+
+
+@contextmanager
+def _profile_write(profile_id):
+    # Hold the same lock as delete_profile through the insert and commit.
+    with _LOCK:
+        if profile_id != DEFAULT_PROFILE_ID and get_profile(profile_id) is None:
+            raise ProfileDeletedError("Profile no longer exists. Select a profile.")
+        yield _conn()
+
+
 def _profile_dict(row) -> dict:
     return {
         "id": row["id"],
@@ -442,15 +456,17 @@ def get_meta(key):
     return row["value"] if row else None
 
 
+def _write_meta(conn, key, value):
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES(?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, str(value)),
+    )
+
+
 def set_meta(key, value):
-    with _LOCK:
-        conn = _conn()
-        conn.execute(
-            "INSERT INTO meta(key, value) VALUES(?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (key, str(value)),
-        )
-        conn.commit()
+    with _LOCK, _conn() as conn:
+        _write_meta(conn, key, value)
 
 
 def default_pins_path() -> Path:
@@ -599,19 +615,18 @@ def seed_default_pins(level_id, path=None, force=False,
     the additive defaults.  Returns the number of rows inserted.
     """
     profile_id = _norm_profile(profile_id)
-    key = _seed_key(level_id, profile_id)
-    if not force and get_meta(key) is not None:
-        return 0
+    with _profile_write(profile_id) as conn, conn:
+        key = _seed_key(level_id, profile_id)
+        if not force and get_meta(key) is not None:
+            return 0
+        level = load_default_pins(path).get(level_id)
+        return _seed_level_pins(conn, profile_id, level_id, level)
 
-    data = load_default_pins(path)
-    level = data.get(level_id)
-    if not isinstance(level, dict):
-        set_meta(key, "0")
-        return 0
 
+def _seed_level_pins(conn, profile_id, level_id, level):
+    """Write defaults and their marker in the caller's transaction."""
     inserted = 0
-    with _LOCK:
-        conn = _conn()
+    if isinstance(level, dict):
         for book, pages in level.items():
             if not isinstance(pages, dict):
                 continue
@@ -625,8 +640,7 @@ def seed_default_pins(level_id, path=None, force=False,
                         conn, profile_id, level_id, book, page_int, pin
                     ):
                         inserted += 1
-        conn.commit()
-    set_meta(key, str(inserted))
+    _write_meta(conn, _seed_key(level_id, profile_id), inserted)
     return inserted
 
 
@@ -683,14 +697,13 @@ def ensure_default_pins(level_id, profile_id: str = DEFAULT_PROFILE_ID) -> int:
     if not current:
         return 0
     key = _pins_hash_key(level_id, profile_id)
-    with _LOCK:
+    with _profile_write(profile_id) as conn:
         previous = get_meta(key)
         if previous == current:
             return 0
         if previous and default_pins_path() == DEFAULT_PINS_PATH:
             upgrade = read_index(DEFAULT_PIN_UPGRADES_PATH).get(level_id)
             if upgrade and (previous, current) == (upgrade["from"], upgrade["to"]):
-                conn = _conn()
                 with conn:
                     inserted = _apply_pin_upgrade(conn, profile_id, level_id, upgrade)
                     conn.execute("UPDATE meta SET value=? WHERE key=?", (current, key))
@@ -709,26 +722,30 @@ def reset_default_pins(level_id, book, page, path=None,
     page too.
     """
     profile_id = _norm_profile(profile_id)
-    seed_default_pins(level_id, path=path, profile_id=profile_id)
-
-    data = load_default_pins(path)
-    level = data.get(level_id) or {}
-    by_book = level.get(book) or {}
-    pins = by_book.get(str(int(page))) or []
+    # A missing or unreadable snapshot is not an instruction to clear a page.
+    data = read_index(Path(path) if path is not None else default_pins_path())
+    level = data.get(level_id) if isinstance(data, dict) else None
+    if not isinstance(level, dict) or not level:
+        raise ValueError("Missing default pins for level")
+    pages = level.get(book, {})
+    pins = pages.get(str(int(page)), []) if isinstance(pages, dict) else None
+    if not isinstance(pins, list) or any(
+        not isinstance(pin, dict) or not pin.get("media_id")
+        or "x" not in pin or "y" not in pin for pin in pins
+    ):
+        raise ValueError("Invalid default pins for page")
 
     inserted = 0
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn, conn:
+        if get_meta(_seed_key(level_id, profile_id)) is None:
+            _seed_level_pins(conn, profile_id, level_id, level)
         conn.execute(
             "DELETE FROM pins WHERE profile_id=? AND level_id=? AND book=? AND page=?",
             (profile_id, level_id, book, int(page)),
         )
         for pin in pins:
-            if isinstance(pin, dict) and _insert_pin_row(
-                conn, profile_id, level_id, book, int(page), pin
-            ):
+            if _insert_pin_row(conn, profile_id, level_id, book, int(page), pin):
                 inserted += 1
-        conn.commit()
     return inserted
 
 
@@ -737,8 +754,7 @@ def restore_default_pins(level_id, book, page, profile_id: str = DEFAULT_PROFILE
     profile_id = _norm_profile(profile_id)
     defaults = load_default_pins().get(level_id, {}).get(book, {}).get(str(page), [])
     ensure_default_pins(level_id, profile_id)
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn:
         pins = list_pins(level_id, book, page, profile_id)
         by_media = {}
         for pin in pins:
@@ -805,8 +821,7 @@ def get_level_book_state(level_id, books=("sb", "wb", "tg"),
 
 def set_last_page(level_id, book, last_page, profile_id: str = DEFAULT_PROFILE_ID):
     profile_id = _norm_profile(profile_id)
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn:
         conn.execute(
             """
             INSERT INTO book_state(profile_id, level_id, book, last_page)
@@ -827,8 +842,7 @@ def set_last_page(level_id, book, last_page, profile_id: str = DEFAULT_PROFILE_I
 
 def set_page_offset(level_id, book, offset, profile_id: str = DEFAULT_PROFILE_ID):
     profile_id = _norm_profile(profile_id)
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn:
         conn.execute(
             """
             INSERT INTO book_state(profile_id, level_id, book, page_offset)
@@ -903,8 +917,7 @@ def set_strokes_state(level_id, book, page, strokes,
     payload = json.dumps(clean, ensure_ascii=False)
     revision = _strokes_revision(payload)
     now = _now()
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn:
         if base_revision is not None:
             row = conn.execute(
                 "SELECT strokes_json, updated_at FROM annotations "
@@ -976,8 +989,7 @@ def list_pins(level_id, book, page, profile_id: str = DEFAULT_PROFILE_ID):
 def create_pin(level_id, book, page, x, y, media_type, media_id, label=None,
                profile_id: str = DEFAULT_PROFILE_ID):
     profile_id = _norm_profile(profile_id)
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn:
         cur = conn.execute(
             """
             INSERT INTO pins(profile_id, level_id, book, page, x, y, media_type, media_id, label)
@@ -1071,8 +1083,7 @@ def get_text_box(box_id, profile_id: str = DEFAULT_PROFILE_ID):
 def create_text_box(level_id, book, page, x, y, text, color=None, font_size=None,
                     profile_id: str = DEFAULT_PROFILE_ID):
     profile_id = _norm_profile(profile_id)
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn:
         cur = conn.execute(
             """
             INSERT INTO text_boxes(profile_id, level_id, book, page, x, y, text, color, font_size)
@@ -1192,8 +1203,7 @@ def create_bookmark(profile_id: str, level_id: str, book: str, page: int,
                     unit_id: str | None, title: str, note: str = "") -> dict:
     profile_id = _norm_profile(profile_id)
     created_at = _now()
-    with _LOCK:
-        conn = _conn()
+    with _profile_write(profile_id) as conn:
         cur = conn.execute(
             """
             INSERT INTO bookmarks(profile_id, level_id, book, page, unit_id, title, note, created_at)

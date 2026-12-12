@@ -29,7 +29,7 @@ except ImportError:  # standalone scripts
     from json_files import write_json
 
 
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 GITHUB_URL = "https://github.com/simpIeguy/english-file-local-player"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -40,11 +40,13 @@ _ENV_DATA_DIR = os.environ.get("EF_DATA_DIR")
 DATA_DIR = Path(_ENV_DATA_DIR) if _ENV_DATA_DIR else (PROJECT_ROOT / "data")
 MANIFESTS_DIR = DATA_DIR / "manifests"
 APP_SETTINGS_PATH = DATA_DIR / "app_settings.json"
+# Synchronize short publication and snapshot reads, never the PDF scan itself.
+LIBRARY_LOCK = threading.RLock()
 
 
 def _as_existing_dir(value) -> Path | None:
     """Return ``Path(value)`` if it is an existing directory, else ``None``."""
-    if value is None:
+    if value is None or not str(value).strip():
         return None
     try:
         p = Path(str(value)).expanduser()
@@ -58,29 +60,37 @@ def _as_existing_dir(value) -> Path | None:
     return None
 
 
+def source_root_override() -> Path | None:
+    return _as_existing_dir(os.environ.get("EF_SOURCE_ROOT"))
+
+
 def get_source_root() -> Path | None:
     """Resolve the library root, or ``None`` when it is not configured."""
-    env = _as_existing_dir(os.environ.get("EF_SOURCE_ROOT"))
+    env = source_root_override()
     if env is not None:
         return env
 
     try:
-        raw = APP_SETTINGS_PATH.read_text(encoding="utf-8")
-        settings = json.loads(raw)
-    except (OSError, ValueError):
-        settings = None
-    if isinstance(settings, dict):
-        return _as_existing_dir(settings.get("source_root"))
-    return None
+        return _as_existing_dir(get_app_settings().get("source_root"))
+    except SettingsReadError:
+        return None
+
+
+class SettingsReadError(Exception):
+    """Existing settings must be recovered before another update."""
 
 
 def get_app_settings() -> dict:
-    """The whole ``data/app_settings.json`` document (empty when unreadable)."""
+    """Only a missing settings file represents a fresh installation."""
     try:
         data = json.loads(APP_SETTINGS_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as exc:
+        raise SettingsReadError("Cannot read app_settings.json. Check access or restore a backup.") from exc
+    if not isinstance(data, dict):
+        raise SettingsReadError("Invalid app_settings.json. Restore a backup.")
+    return data
 
 
 _settings_lock = threading.RLock()
@@ -95,7 +105,10 @@ def set_app_settings(settings: dict) -> dict:
 
 def get_teacher_lock() -> bool:
     """Gate 14B: LAN Classroom teacher lock (hide keys from remote clients)."""
-    return bool(get_app_settings().get("teacher_lock", False))
+    try:
+        return bool(get_app_settings().get("teacher_lock", False))
+    except SettingsReadError:
+        return True
 
 
 def set_teacher_lock(enabled: bool) -> bool:
@@ -143,6 +156,9 @@ def set_source_root(path) -> Path:
     """Persist ``path`` as the library root in ``data/app_settings.json``."""
     global SOURCE_ROOT
     target = Path(str(path)).expanduser()
+    override = source_root_override()
+    if override is not None and override.resolve() != target.resolve():
+        raise ValueError("EF_SOURCE_ROOT selects a different library.")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     with _settings_lock:
@@ -151,6 +167,39 @@ def set_source_root(path) -> Path:
         set_app_settings(settings)
         SOURCE_ROOT = target
         return target
+
+
+def snapshot_source_root() -> dict:
+    """Capture the persisted ``source_root`` state before a publication commit."""
+    with _settings_lock:
+        settings_existed = APP_SETTINGS_PATH.is_file()
+        settings = get_app_settings()
+        return {
+            "settings_existed": settings_existed,
+            "had_source_root": "source_root" in settings,
+            "prev_source_root": settings.get("source_root"),
+        }
+
+
+def restore_source_root_snapshot(snapshot: dict | None) -> None:
+    """Restore ``source_root`` from ``snapshot`` while preserving other settings."""
+    global SOURCE_ROOT
+    if not isinstance(snapshot, dict):
+        return
+    with _settings_lock:
+        current = get_app_settings()
+        if snapshot.get("had_source_root"):
+            prev = snapshot.get("prev_source_root")
+            if current.get("source_root") != prev:
+                current["source_root"] = prev
+                set_app_settings(current)
+        elif "source_root" in current:
+            current.pop("source_root", None)
+            if not current and not snapshot.get("settings_existed"):
+                APP_SETTINGS_PATH.unlink(missing_ok=True)
+            else:
+                set_app_settings(current)
+        SOURCE_ROOT = get_source_root()
 
 
 # Backwards-compatible snapshot for the older modules/tests that still import

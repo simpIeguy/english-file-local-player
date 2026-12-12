@@ -332,6 +332,8 @@ with TestClient(app) as client:
             p5.mkdir(parents=True)
             with pymupdf.open() as doc:
                 doc.new_page().insert_text((50, 50), f"{name_tag} INTPLUS")
+                if lib == lib_c:
+                    doc.new_page()
                 doc.save(p5 / "Student's Book.pdf")
             if lib in (lib_a, lib_b):
                 p6 = lib / "06. Upper-Intermediate"
@@ -351,10 +353,16 @@ with TestClient(app) as client:
             EF_DATA_DIR=str(data_dir),
             EF_STATE_DB=str(data_dir / "state.db"),
         )
+        # Never inherit an ambient EF_SOURCE_ROOT: it would override
+        # app_settings.json and hide whether a failed index kept the old root.
+        env.pop("EF_SOURCE_ROOT", None)
         code = f"""
-import json, time
+import json, time, threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 from fastapi.testclient import TestClient
+from src import server
 from src.server import app
 
 lib_a = r'{lib_a}'
@@ -396,14 +404,72 @@ with TestClient(app) as cli:
     assert cli.get('/api/levels/05_intermediate_plus/books/sb/page/1').status_code == 200
     assert cli.get('/api/annotations/05_intermediate_plus/sb/1').json()['strokes'] == stroke
 
-    # Switch to valid single-level library C -> commits atomically and removes stale 06
-    assert cli.post('/api/setup/index', json={{'source_root': lib_c}}).status_code == 202
+    # Switching to C fails while persisting app_settings: the previous library
+    # must stay intact (root, epoch, both manifests) and annotations keep working.
+    with patch('src.config.write_json', side_effect=OSError('simulated settings write failure')):
+        assert cli.post('/api/setup/index', json={{'source_root': lib_c}}).status_code == 202
+        st_fail = wait_done(cli)
+    assert st_fail['last_error'] == 'simulated settings write failure', st_fail
+    assert Path(st_fail['source_root']) == Path(lib_a), st_fail
+    assert st_fail['library_epoch'] == st_a['library_epoch']
+    assert (manifests_dir / '05_intermediate_plus.json').read_bytes() == m5_before
+    assert (manifests_dir / '06_upper_intermediate.json').read_bytes() == m6_before
+    assert cli.get('/api/annotations/05_intermediate_plus/sb/1').json()['strokes'] == stroke
+
+    with patch.dict('os.environ', EF_SOURCE_ROOT=lib_a):
+        assert cli.post('/api/setup/index', json={{'source_root': lib_c}}).status_code == 409
+        assert (manifests_dir / '06_upper_intermediate.json').read_bytes() == m6_before
+
+    # Pause after replacing files but before switching the root. Both readers
+    # must wait for activation, without blocking the scan itself.
+    before_root = threading.Event()
+    release = threading.Event()
+    original = server.set_source_root
+    def delayed_activation(root):
+        before_root.set()
+        assert release.wait(5)
+        return original(root)
+
+    def read_at_barrier(started, reader):
+        started.set()
+        return reader()
+
+    with patch.object(server, 'set_source_root', delayed_activation), ThreadPoolExecutor(2) as pool:
+        assert cli.post('/api/setup/index', json={{'source_root': lib_c}}).status_code == 202
+        try:
+            assert before_root.wait(5)
+            started = [threading.Event(), threading.Event()]
+            levels = pool.submit(read_at_barrier, started[0], server.list_levels)
+            status = pool.submit(read_at_barrier, started[1], lambda: server.setup_status(None))
+            assert all(event.wait(2) for event in started)
+            assert not any(f.done() for f in (levels, status))
+        finally:
+            release.set()
+        assert len(levels.result(timeout=5)) == 1
+        snapshot = status.result(timeout=5)
+        assert Path(snapshot['source_root']) == Path(lib_c)
+        assert snapshot['manifest_count'] == 1
+        assert snapshot['library_epoch'] == st_a['library_epoch'] + 1
     st_c = wait_done(cli)
     assert st_c['last_error'] is None, st_c
     assert Path(st_c['source_root']) == Path(lib_c)
     assert st_c['manifest_count'] == 1
+    assert (manifests_dir / '05_intermediate_plus.json').read_bytes() != m5_before
     assert not (manifests_dir / '06_upper_intermediate.json').exists()
     assert cli.get('/api/annotations/05_intermediate_plus/sb/1').json()['strokes'] == stroke
+
+    # A damaged settings document must not unlock materials or be replaced.
+    settings = manifests_dir.parent / 'app_settings.json'
+    saved_settings = settings.read_bytes()
+    settings.write_bytes(b'broken')
+    with patch.object(server, 'is_local_client', return_value=False):
+        assert cli.get('/api/levels/05_intermediate_plus').json()['keys_hidden']
+        assert cli.get('/api/levels/05_intermediate_plus/books/tg/page/1').status_code == 403
+    lock_url = '/api/setup/teacher_lock'
+    assert cli.post(lock_url, json={{'enabled': False}}).status_code == 503
+    assert settings.read_bytes() == b'broken'
+    settings.write_bytes(saved_settings)
+    assert cli.post(lock_url, json={{'enabled': False}}).status_code == 200
 """
         subprocess.run([sys.executable, "-c", code], env=env, check=True)
 

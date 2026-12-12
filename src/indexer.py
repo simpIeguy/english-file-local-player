@@ -7,10 +7,14 @@ Read-only against SOURCE_ROOT. Produces:
 No web server, no UI.
 """
 
+import json
 import os
 import re
+import shutil
+import stat
 import sys
 import tempfile
+import time
 import warnings
 from collections import Counter, OrderedDict
 from pathlib import Path
@@ -25,7 +29,8 @@ warnings.simplefilter("ignore")  # silence the fitz -> pymupdf deprecation notic
 import fitz  # PyMuPDF 2.x alias
 
 try:  # works with `python -m src.indexer`
-    from .config import MANIFESTS_DIR, get_source_root
+    from . import config
+    from .config import LIBRARY_LOCK, MANIFESTS_DIR, get_source_root
     from .textutil import clean_readable_text
     from . import pdf_renderer
     from .tg_answer_keys import extract_unit_answers
@@ -35,7 +40,8 @@ try:  # works with `python -m src.indexer`
         find_grammar_key_pdf,
     )
 except ImportError:  # pragma: no cover - fallback for direct execution
-    from config import MANIFESTS_DIR, get_source_root  # type: ignore
+    import config  # type: ignore
+    from config import LIBRARY_LOCK, MANIFESTS_DIR, get_source_root  # type: ignore
     from textutil import clean_readable_text  # type: ignore
     import pdf_renderer  # type: ignore
     from tg_answer_keys import extract_unit_answers  # type: ignore
@@ -1061,30 +1067,44 @@ def match_level_meta(folder_name: str):
     return None
 
 
-def _has_level_content(folder: Path) -> bool:
+def _has_level_content(folder: Path, *, strict=False) -> bool:
     """True when ``folder`` holds Student's Book.pdf or other English File materials."""
     try:
-        if not folder.is_dir():
+        # Path.is_file/is_dir may suppress I/O errors. A failed probe is
+        # tolerable during folder selection, but not during publication.
+        if not stat.S_ISDIR(folder.stat().st_mode):
             return False
-        for rel in ("Student's Book.pdf", "Workbook.pdf", "Teacher's Guide.pdf"):
-            if (folder / rel).is_file():
-                return True
-        for sub in ("Audio", "Video"):
-            if (folder / sub).is_dir():
-                return True
+        found = False
         for entry in folder.iterdir():
-            if entry.is_file() and entry.suffix.lower() == ".pdf":
+            if entry.suffix.lower() == ".pdf":
+                matches = stat.S_ISREG
+            elif entry.name.casefold() in ("audio", "video"):
+                matches = stat.S_ISDIR
+            else:
+                continue
+            try:
+                mode = entry.stat().st_mode
+            except OSError:
+                if strict:
+                    raise
+                continue
+            found = found or matches(mode)
+            # Only the picker can stop early. Publication must catch errors
+            # even if a readable entry happens to come first.
+            if found and not strict:
                 return True
+        return found
     except OSError:
+        if strict:
+            raise
         return False
-    return False
 
 
 def _known_level_ids():
     return [meta["level_id"] for meta, _ in _all_level_metas()]
 
 
-def discover_levels(source_root, only_level_id=None):
+def discover_levels(source_root, only_level_id=None, *, strict=False):
     """Level metas that exist under ``source_root`` (depth=1, fuzzy folder names).
 
     Matches canonical names (``05. Intermediate Plus``) as well as unprefixed or
@@ -1098,14 +1118,11 @@ def discover_levels(source_root, only_level_id=None):
     try:
         entries = sorted(root.iterdir(), key=lambda p: p.name.lower())
     except OSError:
+        if strict:
+            raise
         return []
     for entry in entries:
         if entry.name.startswith("."):
-            continue
-        try:
-            if not entry.is_dir():
-                continue
-        except OSError:
             continue
         matched = match_level_meta(entry.name)
         if matched is None:
@@ -1114,7 +1131,7 @@ def discover_levels(source_root, only_level_id=None):
         lid = meta["level_id"]
         if only_level_id is not None and lid != only_level_id:
             continue
-        if not _has_level_content(entry):
+        if not _has_level_content(entry, strict=strict):
             continue
         prev = best.get(lid)
         if prev is None or score > prev[0]:
@@ -1220,52 +1237,192 @@ def _write_manifest(manifest, manifests_dir=None):
     return out_path
 
 
-def _commit_staged_manifests(staging_dir: Path, target_dir: Path, present_ids: set[str]):
-    """Atomically publish all staged manifests into ``target_dir``.
+_PUBLISH_RECOVERY_DIR = ".publish_recovery"
+_RECOVERY_ACTIVE = "ACTIVE"
+_RECOVERY_META = "meta.json"
 
-    Snapshots any existing known-level manifests first so an unexpected I/O
-    failure mid-publish restores the previous set cleanly instead of leaving a
-    half-replaced library.
+
+def _recovery_dir(target_dir: Path) -> Path:
+    return target_dir.parent / _PUBLISH_RECOVERY_DIR
+
+
+def _write_synced_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _clear_publish_recovery(recovery_dir: Path) -> None:
+    (recovery_dir / _RECOVERY_ACTIVE).unlink(missing_ok=True)
+    shutil.rmtree(recovery_dir, ignore_errors=True)
+
+
+def _prepare_publish_recovery(
+    target_dir: Path,
+    backup: dict[Path, bytes | None],
+    settings_meta: dict | None,
+) -> Path:
+    recovery_dir = _recovery_dir(target_dir)
+    if recovery_dir.exists():
+        shutil.rmtree(recovery_dir, ignore_errors=True)
+    backup_dir = recovery_dir / "backup"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+
+    backed_up_ids = []
+    absent_ids = []
+    for dest in sorted(backup):
+        lid = dest.stem
+        data = backup[dest]
+        if data is None:
+            absent_ids.append(lid)
+        else:
+            _write_synced_bytes(backup_dir / (lid + ".bak"), data)
+            backed_up_ids.append(lid)
+
+    meta = {
+        "backed_up_ids": backed_up_ids,
+        "absent_ids": absent_ids,
+        "settings": settings_meta,
+    }
+    _write_synced_bytes(
+        recovery_dir / _RECOVERY_META,
+        json.dumps(meta, ensure_ascii=False).encode("utf-8"),
+    )
+
+    active_path = recovery_dir / _RECOVERY_ACTIVE
+    fd = os.open(str(active_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        os.write(fd, b"active\n")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return recovery_dir
+
+
+def recover_pending_publication(manifests_dir=None, *, cleanup_stale_staging: bool = False) -> bool:
+    """Restore manifests and settings if a previous publish crashed mid-commit."""
+    target_dir = Path(manifests_dir) if manifests_dir is not None else Path(MANIFESTS_DIR)
+    parent_dir = target_dir.parent
+    recovery_dir = _recovery_dir(target_dir)
+    active_path = recovery_dir / _RECOVERY_ACTIVE
+    recovered = False
+
+    with LIBRARY_LOCK:
+        if active_path.exists():
+            try:
+                meta = json.loads((recovery_dir / _RECOVERY_META).read_text(encoding="utf-8"))
+                if not isinstance(meta, dict):
+                    raise ValueError("Invalid recovery metadata")
+                backed_up = list(meta.get("backed_up_ids") or [])
+                absent = list(meta.get("absent_ids") or [])
+                backup_dir = recovery_dir / "backup"
+                snapshots = [(lid, (backup_dir / (lid + ".bak")).read_bytes()) for lid in backed_up]
+            except (OSError, ValueError, TypeError) as exc:
+                quarantine = parent_dir / (".publish_recovery_corrupt_%d" % time.time_ns())
+                try:
+                    shutil.move(str(recovery_dir), str(quarantine))
+                except OSError:
+                    _clear_publish_recovery(recovery_dir)
+                print("Publish recovery journal unusable (%s); moved aside." % exc, file=sys.stderr)
+            else:
+                os.makedirs(str(target_dir), exist_ok=True)
+                for lid, data in snapshots:
+                    dest = target_dir / (lid + ".json")
+                    tmp = dest.with_suffix(".restore.tmp")
+                    _write_synced_bytes(tmp, data)
+                    os.replace(str(tmp), str(dest))
+
+                for lid in absent:
+                    (target_dir / (lid + ".json")).unlink(missing_ok=True)
+
+                for pattern in ("*.rollback.tmp", "*.restore.tmp"):
+                    for stray in target_dir.glob(pattern):
+                        stray.unlink(missing_ok=True)
+
+                config.restore_source_root_snapshot(meta.get("settings"))
+                _clear_publish_recovery(recovery_dir)
+                pdf_renderer.clear_cache()
+                recovered = True
+        elif recovery_dir.exists():
+            shutil.rmtree(recovery_dir, ignore_errors=True)
+
+        if cleanup_stale_staging and parent_dir.is_dir():
+            for entry in parent_dir.iterdir():
+                if entry.is_dir() and entry.name.startswith(".manifests_stage_"):
+                    shutil.rmtree(entry, ignore_errors=True)
+
+    return recovered
+
+
+def _commit_staged_manifests(staging_dir: Path, target_dir: Path, present_ids: set[str],
+                             finalize=None):
+    """Keep backups until both publication and the optional settings write succeed.
+
+    Snapshots any existing known-level manifests both in memory and in a
+    persistent recovery journal before touching ``target_dir`` so either an
+    in-process exception or a sudden process termination restores the previous
+    set cleanly on recovery instead of leaving a half-replaced library.
     """
     os.makedirs(str(target_dir), exist_ok=True)
+    if _recovery_dir(target_dir).exists():
+        recover_pending_publication(manifests_dir=target_dir)
+
     known = set(_known_level_ids())
     backup: dict[Path, bytes | None] = {}
-    for lid in known | present_ids:
+    for lid in sorted(known | present_ids):
         dest = target_dir / (lid + ".json")
-        if dest not in backup:
-            backup[dest] = dest.read_bytes() if dest.is_file() else None
+        try:
+            backup[dest] = dest.read_bytes()
+        except FileNotFoundError:
+            backup[dest] = None
+
+    settings_meta = config.snapshot_source_root() if finalize is not None else None
+    recovery_dir = _prepare_publish_recovery(target_dir, backup, settings_meta)
 
     staged_files = {p.name: p for p in sorted(staging_dir.glob("*.json"))}
     removed = []
+    changed = []
     try:
         for fname, staged_path in staged_files.items():
-            os.replace(str(staged_path), str(target_dir / fname))
+            dest = target_dir / fname
+            os.replace(str(staged_path), str(dest))
+            changed.append(dest)
         for level_id in _known_level_ids():
             if level_id in present_ids:
                 continue
             stale = target_dir / (level_id + ".json")
-            if stale.is_file():
+            if backup[stale] is not None:
                 os.remove(str(stale))
+                changed.append(stale)
                 removed.append(level_id)
-                print("removed stale manifest %s" % stale)
-    except OSError:
-        for dest, data in backup.items():
+        if finalize is not None:
+            finalize()
+    except Exception:
+        failed = []
+        for dest in reversed(changed):
+            data = backup[dest]
             try:
                 if data is None:
-                    if dest.is_file():
-                        os.remove(str(dest))
+                    dest.unlink(missing_ok=True)
                 else:
                     tmp = dest.with_suffix(".rollback.tmp")
                     tmp.write_bytes(data)
                     os.replace(str(tmp), str(dest))
             except OSError:
-                pass
+                failed.append(dest.name)
+        if failed:
+            raise OSError("Manifest rollback failed: " + ", ".join(sorted(failed)))
+        config.restore_source_root_snapshot(settings_meta)
+        _clear_publish_recovery(recovery_dir)
         raise
+    _clear_publish_recovery(recovery_dir)
     return removed
 
 
-def index_all_levels(source_root, progress_cb=None, only_level_id=None):
-    """Index every level present under ``source_root`` and publish atomically.
+def index_all_levels(source_root, progress_cb=None, only_level_id=None, *, finalize=None):
+    """Index levels under ``source_root`` and roll back if publication fails.
 
     * All discovered levels are built and written into a sibling temporary
       staging directory first so an error mid-scan never leaves partial
@@ -1276,6 +1433,7 @@ def index_all_levels(source_root, progress_cb=None, only_level_id=None):
       only after every new level builds cleanly.
     * ``progress_cb(step, total, level_folder, status)`` is called before and
       after each level.
+    * The server passes a final settings write as ``finalize``. CLI calls omit it.
     * The renderer's open-document / image cache is cleared at the end.
     * Nothing is written to ``./audit`` here (only the explicit CLI ``--verify``
       flag does that).
@@ -1287,14 +1445,19 @@ def index_all_levels(source_root, progress_cb=None, only_level_id=None):
         raise ValueError("library folder does not exist: %s" % (source_root,))
 
     target_dir = Path(MANIFESTS_DIR)
-    os.makedirs(str(target_dir.parent), exist_ok=True)
-    discovered = discover_levels(root, only_level_id=only_level_id)
-    total = len(discovered)
-
-    indexed = []
-    present = {meta["level_id"] for meta, _ in discovered}
     try:
-        with tempfile.TemporaryDirectory(prefix=".manifests_stage_", dir=str(target_dir.parent)) as tmp:
+        os.makedirs(str(target_dir.parent), exist_ok=True)
+        recover_pending_publication(manifests_dir=target_dir)
+        discovered = discover_levels(root, only_level_id=only_level_id, strict=True)
+        if not discovered:
+            raise ValueError("No accessible levels found. The previous index was kept.")
+        total = len(discovered)
+        indexed = []
+        present = {meta["level_id"] for meta, _ in discovered}
+        # Failure to remove an empty staging directory must not undo success.
+        with tempfile.TemporaryDirectory(
+            prefix=".manifests_stage_", dir=target_dir.parent, ignore_cleanup_errors=True
+        ) as tmp:
             staging_dir = Path(tmp)
             for step, (meta, builder) in enumerate(discovered, start=1):
                 name = meta["folder_name"]
@@ -1314,19 +1477,12 @@ def index_all_levels(source_root, progress_cb=None, only_level_id=None):
                 if progress_cb:
                     progress_cb(step, total, name, "done")
 
-            removed = _commit_staged_manifests(staging_dir, target_dir, present)
-            for entry in indexed:
-                out_path = target_dir / (entry["level_id"] + ".json")
-                print(
-                    "wrote %s  (units=%d, audio=%d, video=%d)"
-                    % (out_path, entry["units"], entry["audio"], entry["video"])
-                )
+            with LIBRARY_LOCK:
+                removed = _commit_staged_manifests(staging_dir, target_dir, present, finalize)
+                pdf_renderer.clear_cache()
     except Exception:
         _reset_current_root(prev_root)
         raise
-
-    # A changed library must not keep PDF handles / rasters from the old one.
-    pdf_renderer.clear_cache()
 
     return {
         "source_root": str(root),
@@ -1357,16 +1513,23 @@ def main(argv=None):
         return 2
     print("SOURCE_ROOT: %s" % root)
 
-    result = index_all_levels(root, progress_cb=_print_progress)
+    try:
+        result = index_all_levels(root, progress_cb=_print_progress)
+    except (OSError, ValueError) as exc:
+        print("Indexing failed: %s" % exc, file=sys.stderr)
+        return 1
+    for lid in result["removed"]:
+        print("removed stale manifest %s" % (Path(MANIFESTS_DIR) / (lid + ".json")))
+    for entry in result["indexed"]:
+        out_path = Path(MANIFESTS_DIR) / (entry["level_id"] + ".json")
+        print(
+            "wrote %s  (units=%d, audio=%d, video=%d)"
+            % (out_path, entry["units"], entry["audio"], entry["video"])
+        )
     print(
         "indexed %d level(s); removed %d stale manifest(s)"
         % (len(result["indexed"]), len(result["removed"]))
     )
-    if not result["indexed"]:
-        print(
-            "NOTE: no level folders (with a Student's Book.pdf) were found under %s"
-            % root
-        )
 
     if write_audit:  # explicit opt-in only; never during normal UI indexing
         all_stats = []

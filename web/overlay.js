@@ -520,16 +520,17 @@ export class PageAnnotations {
     const key = this.profile + "|" + url;
     const snapshot = cloneStrokes(this.strokes);
     const snapshotJson = strokesKeyJson(snapshot);
-    const body = JSON.stringify({
-      strokes: snapshot,
-      base_revision: this._baseRevision,
-    });
-    const memPayload = JSON.stringify({
-      strokes: snapshot,
-      baseRevision: this._baseRevision,
-    });
+    const memPayload = { strokes: snapshot, baseRevision: this._baseRevision };
     unsavedStrokes.set(key, memPayload);
     const send = async () => {
+      // Only a successful predecessor may advance the revision automatically.
+      // A 409 also updates _baseRevision, but requires an explicit user choice.
+      if (this._pendingPrompt) {
+        if (unsavedStrokes.get(key) === memPayload) unsavedStrokes.delete(key);
+        return;
+      }
+      memPayload.baseRevision = this._baseRevision;
+      const body = JSON.stringify({ strokes: snapshot, base_revision: this._baseRevision });
       try {
         const res = await this.request(url, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body,
@@ -546,24 +547,20 @@ export class PageAnnotations {
         const curDraft = readLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
         if (curDraft && strokesKeyJson(curDraft.strokes) === snapshotJson) {
           removeLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
+        } else if (saved?.revision && curDraft && curDraft.baseRevision === memPayload.baseRevision
+                   && strokesKeyJson(curDraft.strokes) === strokesKeyJson(this.strokes)) {
+          // A newer local edit must survive a restart if the next PUT fails.
+          writeLocalDraft({ ...curDraft, baseRevision: saved.revision });
         }
       } catch (err) {
         const detail = err && err.payload && err.payload.detail;
         if (err && err.status === 409 && detail && detail.code === "annotation_conflict") {
           if (unsavedStrokes.get(key) === memPayload) unsavedStrokes.delete(key);
-          writeLocalDraft({
-            libraryKey: this.libraryKey,
-            profile: this.profile,
-            levelId: this.levelId,
-            book: this.book,
-            page: this.page,
-            strokes: snapshot,
-            baseRevision: this._baseRevision,
-            savedAt: new Date().toISOString(),
-          });
+          // A newer edit may have arrived while this snapshot was in flight.
+          this._persistLocalDraft();
           this._enterPrompt(
             "conflict",
-            snapshot,
+            this.strokes,
             detail.server_strokes || [],
             detail.server_revision || "",
             this._baseRevision,
@@ -612,8 +609,7 @@ export class PageAnnotations {
       this._serverRevision = serverRev;
       this._baseRevision = serverRev;
 
-      const memRaw = unsavedStrokes.get(key);
-      const memDraft = memRaw ? JSON.parse(memRaw) : null;
+      const memDraft = unsavedStrokes.get(key);
       const persisted = readLocalDraft(this.libraryKey, this.profile, this.levelId, this.book, this.page);
 
       if (memDraft && Array.isArray(memDraft.strokes)) {

@@ -18,7 +18,7 @@ with **no Python and no internet**.
 
 The light Mac/Linux bundle carries **no runtime**: it is just the source tree
 (``src/``, ``web/``), ``requirements.txt`` and the launcher scripts, so the user
-runs ``sh setup_and_run.sh`` with their own Python 3.11+.
+runs ``bash setup_and_run.sh`` with their own Python 3.11+.
 
 The copyrighted library (``./data``) is never included: it is created empty on
 the user's first run.  Nothing outside the project workspace is touched;

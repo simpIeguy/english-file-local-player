@@ -532,6 +532,7 @@ button.active,
 /* Gate 6B #6: draggable 5px divider between the two split panes */
 .split-handle {
   flex: 0 0 5px;
+  touch-action: none;
   cursor: col-resize;
   background: var(--line);
   border-left: 1px solid var(--bg-2);
@@ -539,7 +540,8 @@ button.active,
 }
 .split-handle:hover, .split-handle.dragging { background: var(--accent); }
 body.col-resizing { cursor: col-resize; user-select: none; }
-body.col-resizing #viewer, body.col-resizing #split-pane { pointer-events: none; }
+body.row-resizing { cursor: row-resize; user-select: none; }
+body:is(.col-resizing, .row-resizing) :is(#viewer, #split-pane) { pointer-events: none; }
 
 /* split-view zoom controls in the mini header */
 #split-head .split-zoom { display: inline-flex; align-items: center; gap: 3px; }

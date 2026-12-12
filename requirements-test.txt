@@ -1,0 +1,8 @@
+-r requirements.txt
+# TestClient, browser measurements and synthetic OCR fixtures only.
+httpx2
+psutil
+websockets>=11
+numpy
+opencv-python
+rapidocr-onnxruntime==1.2.3

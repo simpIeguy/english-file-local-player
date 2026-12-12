@@ -260,7 +260,7 @@ function scheduleRelayout() {
   _layoutRaf = requestAnimationFrame(() => {
     _layoutRaf = null;
     relayout();
-    relayoutSplit();
+    if (state.splitActive && !el.pages.children.length) relayoutSplit();
   });
 }
 
@@ -352,7 +352,7 @@ function applySplitRatio() {
   el.viewer.style.flexGrow = String(state.splitRatio);
   el.splitPane.style.flexGrow = String(100 - state.splitRatio);
   relayout();
-  relayoutSplit();
+  if (state.splitActive && !el.pages.children.length) relayoutSplit();
 }
 
 function saveLocal() {
@@ -2436,6 +2436,7 @@ function applySplitImageScale() {
 }
 
 function relayoutSplit() {
+  if (!state.splitActive) return;
   const wrap = el.splitPages.querySelector(".page-wrap");
   if (!wrap) return;
   const availW = Math.max(120, el.splitViewer.clientWidth - 26);
@@ -2760,7 +2761,8 @@ async function submitProfilesAdminUnlock() {
     }
     if (el.profilesAdminPin) el.profilesAdminPin.value = "";
     showInlineError(el.profilesAdminErr, "");
-    status("Admin unlocked — Library Setup (⚙) is now available.");
+    await loadProfiles();
+    status("Admin unlocked — Library Setup and profile deletion are available.");
   } finally {
     if (el.profilesAdminUnlock) el.profilesAdminUnlock.disabled = false;
   }
@@ -3103,20 +3105,28 @@ function closeProfiles() {
   el.profilesModal.classList.add("hidden");
 }
 
+let profileListRequest = 0;
 async function loadProfiles() {
+  const request = ++profileListRequest;
+  el.profilesList.replaceChildren();
   try {
     const res = await apiFetch("/api/profiles");
-    if (!res.ok) return;
+    if (!res.ok) throw new Error("Profiles unavailable");
     const data = await res.json();
+    if (request !== profileListRequest) return;
     state.profiles = Array.isArray(data.profiles) ? data.profiles : [];
     el.profilesLan.classList.toggle("hidden", !data.lan_mode);
+    const canDelete = data.can_delete_profiles === true;
+    el.profilesAdminRow.classList.toggle("hidden", !data.lan_mode || canDelete);
+    renderProfilesList(canDelete);
   } catch (e) {
-    return;
+    if (request === profileListRequest) {
+      el.profilesList.textContent = "Could not load profiles. Reopen this window to retry.";
+    }
   }
-  renderProfilesList();
 }
 
-function renderProfilesList() {
+function renderProfilesList(canDelete) {
   el.profilesList.innerHTML = "";
   for (const p of state.profiles) {
     const row = document.createElement("div");
@@ -3139,7 +3149,7 @@ function renderProfilesList() {
       badge.textContent = "active";
       row.appendChild(badge);
     }
-    if (p.id !== "default") {
+    if (canDelete && p.id !== "default") {
       const del = document.createElement("button");
       del.type = "button";
       del.className = "profile-del";
@@ -3185,6 +3195,12 @@ async function deleteProfileFromUI(p) {
   if (!window.confirm(`Delete profile "${p.name}" and all of its progress?`)) return;
   try {
     const res = await apiFetch(`/api/profiles/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+    if (res.status === 403) {
+      el.profilesAdminRow.classList.remove("hidden");
+      await loadProfiles();
+      showInlineError(el.profilesAdminErr, "Enter the Admin PIN to delete profiles.");
+      return;
+    }
     if (!res.ok) { status(`Could not delete the profile (HTTP ${res.status}).`); return; }
     if (p.id === state.profileId) {
       await switchProfile("default", "Default");
@@ -3243,13 +3259,9 @@ function applySetupVisibility() {
   const st = state.setupInfo;
   const isAdmin = !!(st && (st.is_admin === true || st.is_local_client !== false));
   const guiSupported = st ? (st.browse_gui_supported !== false && st.is_local_client !== false) : true;
-  const isLan = !!(st && st.lan_mode === true);
   if (el.setupBtn) el.setupBtn.classList.toggle("hidden", !isAdmin);
   if (el.setupBrowse) el.setupBrowse.classList.toggle("hidden", !guiSupported);
   if (el.setupBrowseServer) el.setupBrowseServer.classList.toggle("hidden", guiSupported);
-  if (el.profilesAdminRow) {
-    el.profilesAdminRow.classList.toggle("hidden", !(isLan && !isAdmin));
-  }
   syncTeacherLockVisibility(st);
   syncAppMeta(st);
 }
@@ -3687,36 +3699,42 @@ function wireSplitter() {
     e.preventDefault();
     const vr = el.viewer.getBoundingClientRect();
     const sr = el.splitPane.getBoundingClientRect();
-    drag = { id: e.pointerId, x: e.clientX, vw: vr.width, sw: sr.width };
+    const vertical = getComputedStyle(el.viewer.parentElement).flexDirection === "column";
+    drag = {
+      id: e.pointerId,
+      vertical,
+      start: vertical ? e.clientY : e.clientX,
+      mainSize: vertical ? vr.height : vr.width,
+      splitSize: vertical ? sr.height : sr.width,
+    };
     el.splitHandle.classList.add("dragging");
-    document.body.classList.add("col-resizing");
+    document.body.classList.add(vertical ? "row-resizing" : "col-resizing");
     if (el.splitHandle.setPointerCapture) {
       try { el.splitHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     }
   });
   on(el.splitHandle, "pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return;
-    const total = Math.max(1, drag.vw + drag.sw);
-    const dx = e.clientX - drag.x;
-    // Gate 7: never let either pane collapse into an unreadable thumbnail.
-    const vw = clamp(drag.vw + dx, 250, Math.max(250, total - 250));
-    state.splitRatio = clamp((vw / total) * 100, 20, 80);
+    const total = Math.max(1, drag.mainSize + drag.splitSize);
+    const position = drag.vertical ? e.clientY : e.clientX;
+    const minSize = Math.min(drag.vertical ? 100 : 250, total / 2);
+    const mainSize = clamp(drag.mainSize + position - drag.start, minSize, total - minSize);
+    state.splitRatio = clamp((mainSize / total) * 100, 20, 80);
     el.viewer.style.flexGrow = String(state.splitRatio);
     el.splitPane.style.flexGrow = String(100 - state.splitRatio);
-    relayout();
-    relayoutSplit();
+    scheduleRelayout();
   });
-  const end = () => {
-    if (!drag) return;
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    document.body.classList.remove(drag.vertical ? "row-resizing" : "col-resizing");
     drag = null;
     el.splitHandle.classList.remove("dragging");
-    document.body.classList.remove("col-resizing");
     saveLocal();
-    relayout();
-    relayoutSplit();
+    scheduleRelayout();
   };
   on(el.splitHandle, "pointerup", end);
   on(el.splitHandle, "pointercancel", end);
+  on(el.splitHandle, "lostpointercapture", end);
 }
 
 function wireSidebarResize() {
@@ -3738,8 +3756,7 @@ function wireSidebarResize() {
     const dx = e.clientX - drag.x;
     state.sidebarW = clamp(Math.round(drag.w - dx), 280, 680);
     document.documentElement.style.setProperty("--sidebar-w", state.sidebarW + "px");
-    relayout();
-    if (state.splitActive) relayoutSplit();
+    scheduleRelayout();
   });
   const end = () => {
     if (!drag) return;
@@ -3748,8 +3765,7 @@ function wireSidebarResize() {
     el.sidebarHandle.classList.remove("dragging");
     document.body.classList.remove("col-resizing");
     saveLocal();
-    relayout();
-    if (state.splitActive) relayoutSplit();
+    scheduleRelayout();
   };
   on(el.sidebarHandle, "pointerup", end);
   on(el.sidebarHandle, "pointercancel", end);

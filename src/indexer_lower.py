@@ -189,10 +189,10 @@ def _idx():
 # ---------------------------------------------------------------------------
 # Outlines
 # ---------------------------------------------------------------------------
-def parse_toc_units(doc):
-    """Return ``{unit_id: {"page": int, "title": str|None}}`` from an outline."""
+def _units_from_toc(toc):
+    """Return lesson units from an already-read ``get_toc()`` list."""
     result = {}
-    for _lvl, title, page in doc.get_toc():
+    for _lvl, title, page in toc:
         t = title.strip()
         m = UNIT_WORD_RE.match(t)
         if m:
@@ -209,20 +209,10 @@ def parse_toc_units(doc):
     return result
 
 
-def _outline(path):
-    if not os.path.isfile(path):
-        return {}
-    with pdf_renderer.DOC_LOCK:
-        doc = fitz.open(path)
-        result = parse_toc_units(doc)
-        doc.close()
-    return result
-
-
-def parse_toc_pe(doc):
-    """Return ``{unit_id: {"page", "title"}}`` for Practical English episodes."""
+def _pe_from_toc(toc):
+    """Return Practical English episodes from an already-read ``get_toc()``."""
     result = {}
-    for _lvl, title, page in doc.get_toc():
+    for _lvl, title, page in toc:
         m = TOC_PE_RE.match(title.strip())
         if not m:
             continue
@@ -232,14 +222,34 @@ def parse_toc_pe(doc):
     return result
 
 
-def _outline_pe(path):
+def parse_toc_units(doc):
+    """Return ``{unit_id: {"page": int, "title": str|None}}`` from an outline."""
+    return _units_from_toc(doc.get_toc())
+
+
+def parse_toc_pe(doc):
+    """Return ``{unit_id: {"page", "title"}}`` for Practical English episodes."""
+    return _pe_from_toc(doc.get_toc())
+
+
+def _outlines(path):
+    """Return ``(units, pe)`` from one PDF open and one ``get_toc()`` call."""
     if not os.path.isfile(path):
-        return {}
+        return {}, {}
     with pdf_renderer.DOC_LOCK:
-        doc = fitz.open(path)
-        result = parse_toc_pe(doc)
-        doc.close()
-    return result
+        with fitz.open(path) as doc:
+            toc = doc.get_toc()
+    return _units_from_toc(toc), _pe_from_toc(toc)
+
+
+def _outline(path):
+    """Backwards-compatible lesson-unit outline only."""
+    return _outlines(path)[0]
+
+
+def _outline_pe(path):
+    """Backwards-compatible Practical English outline only."""
+    return _outlines(path)[1]
 
 
 def _chrono_key(unit):
@@ -753,13 +763,13 @@ def build_level(meta, source_root=None):
         else:
             books[key] = None
 
-    sb_toc = _outline(sb_pdf)
-    wb_toc = _outline(wb_pdf)
+    sb_toc, sb_pe = _outlines(sb_pdf)
+    wb_toc, wb_pe = _outlines(wb_pdf)
     # Practical English episodes live in the same outlines; merge them in.
     sb_all = dict(sb_toc)
-    sb_all.update(_outline_pe(sb_pdf))
+    sb_all.update(sb_pe)
     wb_all = dict(wb_toc)
-    wb_all.update(_outline_pe(wb_pdf))
+    wb_all.update(wb_pe)
 
     # ---- Student Book audio: unit + transcript per label ------------------
     if meta.get("sb_script_rel") and os.path.isfile(os.path.join(level_dir, meta["sb_script_rel"])):

@@ -36,6 +36,8 @@ try:  # works with `python -m uvicorn src.server:app`
         DATA_DIR,
         GITHUB_URL,
         MANIFESTS_DIR,
+        LIBRARY_LOCK as _index_lock,
+        SettingsReadError,
         EF_HOST,
         ensure_admin_pin,
         get_admin_pin,
@@ -45,6 +47,7 @@ try:  # works with `python -m uvicorn src.server:app`
         is_remote_setup_allowed,
         lan_urls as _config_lan_urls,
         set_source_root,
+        source_root_override,
         set_teacher_lock,
     )
     from .textutil import clean_readable_text
@@ -55,6 +58,8 @@ except ImportError:  # pragma: no cover - fallback for direct execution
         DATA_DIR,
         GITHUB_URL,
         MANIFESTS_DIR,
+        LIBRARY_LOCK as _index_lock,
+        SettingsReadError,
         EF_HOST,
         ensure_admin_pin,
         get_admin_pin,
@@ -64,6 +69,7 @@ except ImportError:  # pragma: no cover - fallback for direct execution
         is_remote_setup_allowed,
         lan_urls as _config_lan_urls,
         set_source_root,
+        source_root_override,
         set_teacher_lock,
     )
     from textutil import clean_readable_text  # type: ignore
@@ -187,18 +193,22 @@ _ADMIN_TOKENS: set[str] = set()
 _ADMIN_TOKENS_LOCK = threading.Lock()
 
 
-def is_admin_client(request: Request) -> bool:
-    """True for local host, ``EF_ALLOW_REMOTE_SETUP=1``, or valid ``X-EF-Admin-Token``."""
-    if is_local_client(request) or is_remote_setup_allowed():
+def _is_host_or_unlocked_admin(request: Request) -> bool:
+    """Remote setup alone does not grant permission to erase user data."""
+    if is_local_client(request):
         return True
     try:
         token = (request.headers.get("X-EF-Admin-Token") or "").strip()
     except Exception:  # pragma: no cover - defensive
         token = ""
-    if not token:
+    if not token or not token.isascii():
         return False
     with _ADMIN_TOKENS_LOCK:
         return any(secrets.compare_digest(token, t) for t in _ADMIN_TOKENS)
+
+
+def is_admin_client(request: Request) -> bool:
+    return is_remote_setup_allowed() or _is_host_or_unlocked_admin(request)
 
 
 def _require_admin(request: Request) -> None:
@@ -213,7 +223,6 @@ def _require_local(request: Request) -> None:
     _require_admin(request)
 
 # --- background indexing state (Gate 6) ------------------------------------
-_index_lock = threading.RLock()
 _index_state = {
     "indexing": False,
     "current": 0,
@@ -267,14 +276,30 @@ def _manifest_path(level_id: str) -> Path:
     return manifests / ("%s.json" % level_id)
 
 
-def _load_manifest(level_id: str) -> dict:
-    path = _manifest_path(level_id)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="level not found")
+def _ensure_publication_recovered(*, cleanup_stale_staging: bool = False) -> None:
+    recovery_dir = _abs(MANIFESTS_DIR).parent / ".publish_recovery"
+    if not cleanup_stale_staging and not recovery_dir.exists():
+        return
     try:
-        return read_index(path)
-    except (OSError, ValueError) as exc:  # pragma: no cover - defensive
-        raise HTTPException(status_code=500, detail="manifest unreadable") from exc
+        from . import indexer
+    except ImportError:  # pragma: no cover - direct execution
+        import indexer  # type: ignore
+    indexer.recover_pending_publication(
+        manifests_dir=_abs(MANIFESTS_DIR),
+        cleanup_stale_staging=cleanup_stale_staging,
+    )
+
+
+def _load_manifest(level_id: str) -> dict:
+    with _index_lock:
+        _ensure_publication_recovered()
+        path = _manifest_path(level_id)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="level not found")
+        try:
+            return read_index(path)
+        except (OSError, ValueError) as exc:  # pragma: no cover - defensive
+            raise HTTPException(status_code=500, detail="manifest unreadable") from exc
 
 
 def _validate_target(level_id: str, book: str) -> None:
@@ -359,12 +384,21 @@ def _jump_back_map(level_id: str, book: str = "sb") -> dict:
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    with _index_lock:
+        try:
+            _ensure_publication_recovered(cleanup_stale_staging=True)
+        except SettingsReadError as exc:
+            print(str(exc), flush=True)
     if is_lan_mode():
-        pin = ensure_admin_pin()
-        print(
-            "Admin PIN (for Library Setup & Teacher Lock from another PC): %s" % pin,
-            flush=True,
-        )
+        try:
+            pin = ensure_admin_pin()
+        except SettingsReadError as exc:
+            print(str(exc), flush=True)
+        else:
+            print(
+                "Admin PIN (Library Setup, Teacher Lock and profile deletion): %s" % pin,
+                flush=True,
+            )
         if is_remote_setup_allowed():
             print(
                 "Remote setup allowed without PIN (EF_ALLOW_REMOTE_SETUP=1).",
@@ -374,6 +408,16 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="English File Local Player", version=APP_VERSION, lifespan=_lifespan)
+
+
+@app.exception_handler(SettingsReadError)
+async def _settings_unavailable(request: Request, exc: SettingsReadError):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(db.ProfileDeletedError)
+async def _profile_deleted(request: Request, exc: db.ProfileDeletedError):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.middleware("http")
@@ -414,27 +458,29 @@ def index() -> HTMLResponse:
 
 @app.get("/api/levels")
 def list_levels() -> list:
-    manifests = _abs(MANIFESTS_DIR)
-    levels = []
-    if manifests.is_dir():
-        for path in sorted(manifests.glob("*.json")):
-            try:
-                m = read_index(path)
-            except (OSError, ValueError):
-                continue
-            levels.append(
-                {
-                    "level_id": m.get("level_id", path.stem),
-                    "display_name": m.get("display_name", path.stem),
-                    "folder_name": m.get("folder_name"),
-                    "books": m.get("books", {}),
-                    "counts": {
-                        "units": len(m.get("units", [])),
-                        "audio": len(m.get("audio", [])),
-                        "video": len(m.get("video", [])),
-                    },
-                }
-            )
+    with _index_lock:
+        _ensure_publication_recovered()
+        manifests = _abs(MANIFESTS_DIR)
+        levels = []
+        if manifests.is_dir():
+            for path in sorted(manifests.glob("*.json")):
+                try:
+                    m = read_index(path)
+                except (OSError, ValueError):
+                    continue
+                levels.append(
+                    {
+                        "level_id": m.get("level_id", path.stem),
+                        "display_name": m.get("display_name", path.stem),
+                        "folder_name": m.get("folder_name"),
+                        "books": m.get("books", {}),
+                        "counts": {
+                            "units": len(m.get("units", [])),
+                            "audio": len(m.get("audio", [])),
+                            "video": len(m.get("video", [])),
+                        },
+                    }
+                )
     levels.sort(key=lambda x: x["level_id"])
     return levels
 
@@ -532,11 +578,12 @@ def _book_page_path(level_id: str, book: str, request: Request):
             status_code=403,
             detail="Teacher's Guide is hidden in LAN Classroom mode",
         )
-    manifest = _load_manifest(level_id)
-    info = (manifest.get("books") or {}).get(book)
-    if not info or not info.get("rel_path"):
-        raise HTTPException(status_code=404, detail="book not available")
-    return _safe_source_path(info["rel_path"])
+    with _index_lock:
+        manifest = _load_manifest(level_id)
+        info = (manifest.get("books") or {}).get(book)
+        if not info or not info.get("rel_path"):
+            raise HTTPException(status_code=404, detail="book not available")
+        return _safe_source_path(info["rel_path"])
 
 
 @app.get("/api/levels/{level_id}/books/{book}/page/{page_num}")
@@ -651,7 +698,10 @@ def reset_pins(level_id: str, book: str, page: int, request: Request) -> dict:
     """Restore the auto-detected default pins of one page (Gate 10B)."""
     _validate_target(level_id, book)
     profile_id = get_profile_id(request)
-    inserted = db.reset_default_pins(level_id, book, page, profile_id=profile_id)
+    try:
+        inserted = db.reset_default_pins(level_id, book, page, profile_id=profile_id)
+    except (OSError, ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(status_code=500, detail="Default pins could not be loaded") from exc
     return {
         "reset": True,
         "count": inserted,
@@ -807,19 +857,21 @@ _LEVEL_NAME_CACHE: dict[str, str] = {}
 
 
 def _level_display_name(level_id: str) -> str:
-    if level_id in _LEVEL_NAME_CACHE:
-        return _LEVEL_NAME_CACHE[level_id]
-    name = level_id
-    try:
-        if level_id == os.path.basename(level_id):
-            path = _abs(MANIFESTS_DIR) / ("%s.json" % level_id)
-            if path.is_file():
-                m = read_index(path)
-                name = m.get("display_name") or level_id
-    except (OSError, ValueError):
+    with _index_lock:
+        _ensure_publication_recovered()
+        if level_id in _LEVEL_NAME_CACHE:
+            return _LEVEL_NAME_CACHE[level_id]
         name = level_id
-    _LEVEL_NAME_CACHE[level_id] = name
-    return name
+        try:
+            if level_id == os.path.basename(level_id):
+                path = _abs(MANIFESTS_DIR) / ("%s.json" % level_id)
+                if path.is_file():
+                    m = read_index(path)
+                    name = m.get("display_name") or level_id
+        except (OSError, ValueError):
+            name = level_id
+        _LEVEL_NAME_CACHE[level_id] = name
+        return name
 
 
 def _decorate_bookmark(bookmark: dict) -> dict:
@@ -836,6 +888,7 @@ class ProfileBody(BaseModel):
 def list_profiles(request: Request) -> dict:
     return {
         "profiles": db.list_profiles(),
+        "can_delete_profiles": _is_host_or_unlocked_admin(request),
         "lan_mode": is_lan_mode(),
         "active_profile": get_profile_id(request),
     }
@@ -858,7 +911,9 @@ def create_profile(body: ProfileBody) -> dict:
 
 
 @app.delete("/api/profiles/{profile_id}")
-def delete_profile_route(profile_id: str) -> dict:
+def delete_profile_route(profile_id: str, request: Request) -> dict:
+    if not _is_host_or_unlocked_admin(request):
+        raise HTTPException(status_code=403, detail="Only the host or a PIN-unlocked admin can delete profiles")
     try:
         removed = db.delete_profile(profile_id)
     except ValueError as exc:
@@ -887,7 +942,8 @@ def get_bookmarks(request: Request, q: str | None = Query(default=None),
                   level_id: str | None = Query(default=None)) -> dict:
     profile_id = get_profile_id(request)
     items = db.list_bookmarks(profile_id, q=q, level_id=level_id)
-    return {"bookmarks": [_decorate_bookmark(b) for b in items]}
+    with _index_lock:
+        return {"bookmarks": [_decorate_bookmark(b) for b in items]}
 
 
 @app.post("/api/bookmarks")
@@ -948,10 +1004,12 @@ def _progress_payload() -> dict:
 
 @app.get("/api/setup/status")
 def setup_status(request: Request) -> dict:
-    root = _source_root()
     # Gate 7: one atomic snapshot of the shared state so a background indexer
     # can never be observed half-updated (``_index_lock`` is re-entrant).
     with _index_lock:
+        _ensure_publication_recovered()
+        root = _source_root()
+        manifest_count = _manifest_count()
         indexing = bool(_index_state["indexing"])
         last_error = _index_state["last_error"]
         progress = _progress_payload()
@@ -963,7 +1021,7 @@ def setup_status(request: Request) -> dict:
         "github_url": GITHUB_URL,
         "source_root": str(root) if root is not None else None,
         "source_valid": bool(root is not None and root.is_dir()),
-        "manifest_count": _manifest_count(),
+        "manifest_count": manifest_count,
         "indexing": indexing,
         "progress": progress,
         "last_error": last_error,
@@ -1270,12 +1328,19 @@ def _run_index(root: Path, only_level_id: str | None = None) -> None:
         from . import indexer
     except ImportError:  # pragma: no cover - direct execution
         import indexer  # type: ignore
-    succeeded = False
+
+    def activate():
+        # Called inside the same critical section as manifest replacement.
+        with _index_lock:
+            set_source_root(root)
+            _LEVEL_NAME_CACHE.clear()
+            _index_state["epoch"] += 1
+
     try:
-        result = indexer.index_all_levels(root, progress_cb=_progress_cb,
-                                          only_level_id=only_level_id)
-        set_source_root(root)
-        succeeded = True
+        result = indexer.index_all_levels(
+            root, progress_cb=_progress_cb, only_level_id=only_level_id,
+            finalize=activate,
+        )
         with _index_lock:
             _index_state["message"] = "Indexed %d level(s)." % len(result["indexed"])
     except Exception as exc:  # noqa: BLE001 - surface the reason to the UI
@@ -1283,16 +1348,7 @@ def _run_index(root: Path, only_level_id: str | None = None) -> None:
             _index_state["last_error"] = str(exc)
             _index_state["message"] = "Indexing failed: %s" % exc
     finally:
-        if succeeded:
-            # Gate 7: never keep PDF handles / rasters from the library we just left.
-            try:
-                pdf_renderer.clear_cache()
-            except Exception:  # noqa: BLE001 - best effort
-                pass
-            _LEVEL_NAME_CACHE.clear()
         with _index_lock:
-            if succeeded:
-                _index_state["epoch"] = int(_index_state.get("epoch", 1)) + 1
             _index_state["indexing"] = False
 
 
@@ -1312,6 +1368,9 @@ def setup_index(body: SetupIndexBody, request: Request) -> dict:
         )
     actual_root = resolved["source_root"]
     only_level_id = resolved["only_level_id"]
+    override = source_root_override()
+    if override is not None and override.resolve() != actual_root.resolve():
+        raise HTTPException(status_code=409, detail="EF_SOURCE_ROOT selects a different library.")
 
     with _index_lock:
         if _index_state["indexing"]:
@@ -1338,7 +1397,8 @@ def media(rel_path: str) -> FileResponse:
     ext = Path(rel_path).suffix.lower().lstrip(".")
     if ext not in MEDIA_TYPES:
         raise HTTPException(status_code=400, detail="unsupported media type")
-    path = _safe_source_path(rel_path)
+    with _index_lock:
+        path = _safe_source_path(rel_path)
     return FileResponse(
         path,
         media_type=MEDIA_TYPES[ext],

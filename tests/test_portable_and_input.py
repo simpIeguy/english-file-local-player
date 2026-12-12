@@ -11,24 +11,19 @@ real headless-browser verification of:
 from __future__ import annotations
 
 import ast
-import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-import urllib.error
-import urllib.request
 import zipfile
 from pathlib import Path
 
 import psutil
 import pymupdf
-from fastapi.testclient import TestClient
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -36,167 +31,9 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src import config, indexer, json_files  # noqa: E402
 
-CHROME_CANDIDATES = (
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+from browser_support import (
+    _find_browser, _free_port, _http_get_json, _launch_cdp_browser, _wait_until,
 )
-
-
-def _find_browser() -> str | None:
-    return next((c for c in CHROME_CANDIDATES if Path(c).exists()), None)
-
-
-def _free_port(start: int = 18910) -> int:
-    for port in range(start, start + 150):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind(("127.0.0.1", port))
-                return port
-            except OSError:
-                continue
-    raise RuntimeError("No free localhost port")
-
-
-def _http_get_json(url: str) -> tuple[int, dict | list]:
-    with urllib.request.urlopen(url, timeout=5) as r:
-        return r.status, json.loads(r.read().decode("utf-8"))
-
-
-class _CDP:
-    def __init__(self, ws_url: str):
-        from websockets.sync.client import connect
-        kw = {"max_size": None}
-        if "legacy" in connect.__code__.co_varnames:
-            kw["legacy"] = True
-        self.ws = connect(ws_url, **kw)
-        self.seq = 0
-        self.js_errors: list[str] = []
-        self.failed_reqs: list[tuple] = []
-
-    def _record(self, msg: dict) -> None:
-        m = msg.get("method")
-        p = msg.get("params", {})
-        if m == "Runtime.exceptionThrown":
-            self.js_errors.append(str(p.get("exceptionDetails", p)))
-        elif m == "Log.entryAdded":
-            ent = p.get("entry", {})
-            if ent.get("level") == "error":
-                self.js_errors.append(str(ent.get("text", "")))
-        elif m == "Network.responseReceived":
-            resp = p.get("response", {})
-            if resp.get("status", 200) >= 400:
-                self.failed_reqs.append((resp.get("status"), resp.get("url")))
-        elif m == "Network.loadingFailed" and not p.get("canceled"):
-            self.failed_reqs.append(("FAILED", p.get("errorText")))
-
-    def send(self, method: str, params: dict | None = None) -> dict:
-        self.seq += 1
-        mid = self.seq
-        self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-        while True:
-            msg = json.loads(self.ws.recv(timeout=20))
-            if msg.get("id") == mid:
-                if "error" in msg:
-                    raise RuntimeError(f"CDP error on {method}: {msg['error']}")
-                return msg.get("result", {})
-            self._record(msg)
-
-    def drain(self, seconds: float = 0.25) -> None:
-        end = time.time() + seconds
-        while time.time() < end:
-            try:
-                msg = json.loads(self.ws.recv(timeout=0.05))
-                self._record(msg)
-            except Exception:
-                break
-
-    def eval(self, expr: str):
-        res = self.send(
-            "Runtime.evaluate",
-            {"expression": expr, "returnByValue": True, "awaitPromise": True},
-        )
-        if "exceptionDetails" in res:
-            raise RuntimeError(f"Eval exception: {res['exceptionDetails']}")
-        return res.get("result", {}).get("value")
-
-    def close(self) -> None:
-        try:
-            self.send("Browser.close")
-        except Exception:
-            pass
-        try:
-            self.ws.close()
-        except Exception:
-            pass
-
-
-def _launch_cdp_browser(chrome_exe: str, url: str, prof_dir: Path):
-    prof_dir.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.Popen(
-        [
-            chrome_exe,
-            "--headless=new",
-            "--disable-gpu",
-            "--enable-precise-memory-info",
-            f"--user-data-dir={prof_dir}",
-            "--remote-debugging-port=0",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--window-size=1280,720",
-            url,
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    dp_file = prof_dir / "DevToolsActivePort"
-    dp = None
-    for _ in range(120):
-        if dp_file.exists():
-            lines = dp_file.read_text(encoding="utf-8", errors="ignore").splitlines()
-            if lines:
-                dp = int(lines[0])
-                break
-        time.sleep(0.05)
-    if not dp:
-        proc.kill()
-        raise RuntimeError("DevToolsActivePort missing")
-    ws_url = None
-    for _ in range(80):
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{dp}/json/list", timeout=2) as r:
-                for tgt in json.load(r):
-                    if tgt.get("type") == "page":
-                        ws_url = tgt["webSocketDebuggerUrl"]
-                        break
-            if ws_url:
-                break
-        except Exception:
-            pass
-        time.sleep(0.05)
-    if not ws_url:
-        proc.kill()
-        raise RuntimeError("No page CDP target")
-    cdp = _CDP(ws_url)
-    cdp.send("Runtime.enable")
-    cdp.send("Log.enable")
-    cdp.send("Network.enable")
-    return proc, cdp
-
-
-def _wait_until(cdp: _CDP, expr: str, timeout: float = 15.0):
-    end = time.perf_counter() + timeout
-    last = None
-    while time.perf_counter() < end:
-        try:
-            last = cdp.eval(expr)
-            if last:
-                return last
-        except Exception:
-            pass
-        time.sleep(0.05)
-    raise AssertionError(f"Timeout waiting for {expr}; last={last!r}")
 
 
 def _write_silent_mp3(path: Path, seconds: float = 6.0) -> None:
@@ -250,20 +87,21 @@ class PortableLauncherAndOfflineTests(unittest.TestCase):
                 chk = subprocess.run([bash_exe, "-n", str(sh_path)], capture_output=True, text=True)
                 self.assertEqual(chk.returncode, 0, f"bash -n failed: {chk.stderr}")
 
-        bat_files = [
+        for launcher in (
             PROJECT_ROOT / "setup_and_run.bat",
             PROJECT_ROOT / "scripts" / "lan_launcher.bat",
-        ]
-        build_py = (PROJECT_ROOT / "scripts" / "build_portable.py").read_text(encoding="utf-8")
-        # Extract python -c openers from build_portable.py & .bat files and AST-check them
-        for m in re.finditer(r'python\.exe\s+-c\s+"([^"]+)"', build_py):
-            snippet = m.group(1)
-            ast.parse(snippet.replace(";", "\n"))
-        for bf in bat_files:
-            content = bf.read_text(encoding="utf-8")
-            self.assertIn("src.server:app", content, bf.name)
-            for m in re.finditer(r'python(?:\.exe)?\s+-c\s+"([^"]+)"', content):
-                ast.parse(m.group(1).replace(";", "\n"))
+            PROJECT_ROOT / "scripts" / "build_portable.py",
+        ):
+            content = launcher.read_text(encoding="utf-8")
+            self.assertIn("src.server:app", content, launcher.name)
+            snippets = re.findall(r'python(?:\.exe)?"?\s+-c\s+"([^"]+)"', content)
+            self.assertGreaterEqual(len(snippets), 2, launcher.name)
+            for snippet in snippets:
+                tree = ast.parse(snippet, filename=launcher.name)
+                for node in tree.body:
+                    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+                        if any(isinstance(t, ast.Name) and t.id == "code" for t in node.targets):
+                            ast.parse(node.value.value, filename=launcher.name)
 
     def test_smart_library_resolution_and_offline_guarantees(self):
         # Strictly offline guarantee in server & frontend
@@ -302,6 +140,11 @@ class PortableLauncherAndOfflineTests(unittest.TestCase):
                         bat_txt = zf.read(n).decode("ascii", errors="strict")
                         self.assertIn("webbrowser.open", bat_txt)
 
+    @unittest.skipUnless(sys.platform == "win32", "Requires Windows x64 Portable runtime")
+    def test_windows_portable_cold_boot_if_present(self):
+        win_zip = PROJECT_ROOT / "dist" / f"EF_Local_Player_v{config.APP_VERSION}_Win64_Portable.zip"
+        if not win_zip.is_file():
+            self.skipTest(f"{win_zip.name} not present in dist/")
         # Cold-boot extracted portable runtime in a path with space + Cyrillic chars
         ext_root = self.tmp / "EF Тест Портабл"
         with zipfile.ZipFile(win_zip) as zf:
@@ -313,6 +156,7 @@ class PortableLauncherAndOfflineTests(unittest.TestCase):
         data_dir = self.tmp / "portable_data"
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME") and not k.startswith("EF_")}
         env["EF_DATA_DIR"] = str(data_dir)
+        env.update(EF_HOST="127.0.0.1", EF_PORT=str(port), EF_STATE_DB=str(data_dir / "state.db"))
         proc = subprocess.Popen(
             [str(py_exe), "-m", "uvicorn", "src.server:app", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
             cwd=str(bundle), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -350,7 +194,7 @@ class BrowserInputAndPerfTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def _start_synthetic_session(self, name: str, with_audio: bool = False):
+    def _start_synthetic_session(self, name: str, with_audio: bool = False, *, remote=False):
         """Boot uvicorn + headless Chrome over a synthetic library with cleanup."""
         src_root = self.tmp / f"lib_{name}"
         _build_synthetic_library(src_root, with_audio=with_audio)
@@ -378,8 +222,23 @@ class BrowserInputAndPerfTests(unittest.TestCase):
         json_files.write_json(data_dir / "app_settings.json", {"source_root": str(src_root)})
         env = dict(os.environ, EF_SOURCE_ROOT=str(src_root), EF_DATA_DIR=str(data_dir), EF_STATE_DB=str(data_dir / "state.db"))
         port = _free_port(18960)
+        env.update(EF_HOST="127.0.0.1", EF_PORT=str(port))
+        command = [sys.executable, "-m", "uvicorn", "src.server:app", "--host", "127.0.0.1",
+                   "--port", str(port), "--log-level", "warning"]
+        if remote:
+            # Simulate the classroom peer without binding a LAN socket.
+            env.update(EF_ADMIN_PIN="123456", EF_ALLOW_REMOTE_SETUP="0")
+            command = [sys.executable, "-c", """
+import os, uvicorn
+from src import server
+server.is_local_client = lambda request: False
+server.is_lan_mode = lambda: True
+server.lan_urls = lambda: []
+server.db.create_profile("Class")
+uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_level="warning")
+"""]
         srv = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "src.server:app", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
+            command,
             cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         state = {"srv": srv, "chrome": None, "cdp": None}
@@ -414,6 +273,79 @@ class BrowserInputAndPerfTests(unittest.TestCase):
         state["chrome"] = chrome_proc
         state["cdp"] = cdp
         return port, srv, chrome_proc, cdp, t0
+
+    def test_remote_profile_controls(self):
+        port, _, _, cdp, _ = self._start_synthetic_session("profiles", remote=True)
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            if width == 390:
+                cdp.eval("sessionStorage.clear(); location.reload(); true")
+                _wait_until(cdp, "document.querySelector('#profiles-admin-pin')?.offsetWidth > 0")
+            _wait_until(cdp, "document.querySelectorAll('.profile-row').length === 2")
+            self.assertFalse(cdp.eval("!!document.querySelector('.profile-del')"))
+            cdp.eval("document.querySelector('#profiles-admin-pin').value='123456'; "
+                     "document.querySelector('#profiles-admin-unlock').click(); true")
+            _wait_until(cdp, "document.querySelector('.profile-del')?.offsetWidth > 0")
+            self.assertEqual(cdp.eval("document.querySelectorAll('.profile-del').length"), 1)
+            self.assertFalse(cdp.eval("!!document.querySelector('[data-profile-id=default] .profile-del')"))
+        cdp.eval("window.confirm = () => true; document.querySelector('.profile-del').click(); true")
+        _wait_until(cdp, "document.querySelectorAll('.profile-row').length === 1")
+        _, data = _http_get_json(f"http://127.0.0.1:{port}/api/profiles")
+        self.assertEqual([p["id"] for p in data["profiles"]], ["default"])
+
+    def test_queued_strokes_and_remote_conflict(self):
+        _, _, _, cdp, _ = self._start_synthetic_session("queue", with_audio=False)
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        for width, page in ((1280, 2), (390, 3)):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            result = cdp.eval("""(async (page) => {
+                const {PageAnnotations, readLocalDraft} = await import('/static/overlay.js');
+                const host = document.body.appendChild(document.createElement('div'));
+                host.style.cssText = 'position:fixed;inset:0';
+                const a = new PageAnnotations(host, {
+                    levelId: '05_intermediate_plus', book: 'sb', page, tool: 'pen'
+                });
+                await a.load();
+                const request = a.request;
+                let writes = 0;
+                a.request = (...args) => {
+                    if (++writes === 4) throw new Error('simulated outage');
+                    return request(...args);
+                };
+                const stroke = x => ({tool:'pen', color:'red', width:2, points:[[x,.2],[x,.4]]});
+                function draw(x) {
+                    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+                        a.svg.dispatchEvent(new PointerEvent(type, {
+                            pointerType:'pen', clientX:x * innerWidth, clientY:type === 'pointerdown' ? 100 : 200
+                        }));
+                    }
+                    return a.flushSave();
+                }
+                const server = async () => (await request(a._base())).json();
+                await Promise.all([draw(.1), draw(.2)]);
+                if (a._pendingPrompt || (await server()).strokes.length !== 2) return 'self-conflict';
+                await Promise.all([draw(.3), draw(.35)]);
+                const saved = await server();
+                const offline = readLocalDraft(a.libraryKey, a.profile, a.levelId, a.book, page);
+                if (saved.strokes.length !== 3 || offline?.strokes.length !== 4 ||
+                    offline.baseRevision !== saved.revision) return 'incorrect offline draft';
+                await request(a._base(), {
+                    method:'PUT', headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({strokes:[stroke(.8)], base_revision:saved.revision})
+                });
+                await Promise.all([draw(.4), draw(.5)]);
+                const remote = await server();
+                const draft = readLocalDraft(a.libraryKey, a.profile, a.levelId, a.book, page);
+                a.destroy();
+                host.remove();
+                return [writes, a._pendingPrompt?.kind, a._pendingPrompt?.draftStrokes.length,
+                        draft?.strokes.length, remote.strokes.length, remote.strokes[0].points[0][0]];
+            })(""" + str(page) + ")")
+            self.assertEqual(result, [5, "conflict", 6, 6, 1, .8], width)
 
     def test_first_render_latency_touch_stylus_and_zoom_peak_memory(self):
         port, srv, chrome_proc, cdp, t0 = self._start_synthetic_session("perf", with_audio=False)

@@ -5,7 +5,7 @@
 #  Creates a local virtual environment (.venv), installs the dependencies and
 #  starts the offline player at http://127.0.0.1:8765.  Requires Python 3.11+.
 #
-#  LAN classroom mode:  sh setup_and_run.sh --lan
+#  LAN classroom mode:  bash setup_and_run.sh --lan
 #  (binds 0.0.0.0 and prints the http://192.168.x.x:8765 addresses to share).
 #
 #  Your English File library (SOURCE_ROOT) is only read, never modified.
@@ -19,13 +19,13 @@ PORT=8765
 URL="http://127.0.0.1:${PORT}"
 
 # --- 0. Optional LAN mode (Gate 14A) -----------------------------------------
-#   sh setup_and_run.sh --lan   -> bind 0.0.0.0 and print the classroom URLs
+#   bash setup_and_run.sh --lan   -> bind 0.0.0.0 and print the classroom URLs
 LAN=0
 for arg in "$@"; do
   case "$arg" in
     --lan) LAN=1 ;;
     -h|--help)
-      echo "Usage: sh setup_and_run.sh [--lan]"
+      echo "Usage: bash setup_and_run.sh [--lan]"
       echo "  --lan   listen on 0.0.0.0 so students on the local network can connect"
       exit 0
       ;;
