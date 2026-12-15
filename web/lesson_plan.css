@@ -1,0 +1,319 @@
+/* Lesson Plan — compact dark modal for one ordered plan per profile per level.
+ * Scoped to .lp-modal / .lp-* so no other view is affected.
+ * Fits a 390px-wide viewport without horizontal overflow. */
+
+.lp-modal .lp-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(580px, 94vw);
+  max-height: min(88vh, 760px);
+  padding: 12px;
+  background: var(--bg-2, #161b24);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
+  color: var(--fg, #e8edf5);
+  font: 13.5px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+}
+
+.lp-modal .lp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lp-modal .lp-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.lp-modal .lp-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.lp-modal .lp-level {
+  font-size: 12px;
+  color: var(--fg-dim, #9aa7bb);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.lp-modal .lp-count {
+  font-size: 11.5px;
+  color: var(--fg-dim, #9aa7bb);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+.lp-modal .lp-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.lp-modal .lp-banner {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  border: 1px solid var(--line, #2b3444);
+  background: var(--bg-3, #1e2531);
+  color: var(--fg, #e8edf5);
+}
+
+.lp-modal .lp-banner-warn {
+  border-color: rgba(240, 180, 66, .6);
+  background: rgba(240, 180, 66, .12);
+  color: #fde68a;
+}
+
+.lp-modal .lp-banner-info {
+  border-color: var(--line, #2b3444);
+  color: var(--fg-dim, #9aa7bb);
+}
+
+.lp-modal .lp-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  background: var(--bg-3, #1e2531);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 8px;
+}
+
+.lp-modal .lp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lp-modal .lp-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.lp-modal .lp-btn.primary {
+  background: var(--accent-2, #2563eb);
+  border-color: var(--accent, #3b82f6);
+  color: #fff;
+  font-weight: 600;
+}
+
+.lp-modal .lp-btn.primary:hover:not(:disabled) {
+  background: var(--accent, #3b82f6);
+}
+
+.lp-modal .lp-select {
+  height: 30px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.lp-modal .lp-media-kind {
+  flex: 0 0 auto;
+}
+
+.lp-modal .lp-media-pick {
+  flex: 1 1 180px;
+  max-width: 100%;
+}
+
+.lp-modal .lp-qform {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--inner-line, rgba(255, 255, 255, .07));
+}
+
+.lp-modal .lp-textarea {
+  width: 100%;
+  min-height: 46px;
+  max-height: 110px;
+  resize: vertical;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--fg, #e8edf5);
+  background: var(--bg-2, #161b24);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  cursor: text;
+}
+
+.lp-modal .lp-qform-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lp-modal .lp-hint {
+  font-size: 11.5px;
+  color: var(--fg-dim, #9aa7bb);
+}
+
+.lp-modal .lp-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.lp-modal .lp-empty {
+  margin: 0;
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--fg-dim, #9aa7bb);
+  font-size: 12.5px;
+}
+
+.lp-modal .lp-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  background: var(--bg-3, #1e2531);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 8px;
+}
+
+.lp-modal .lp-num {
+  flex: 0 0 auto;
+  min-width: 20px;
+  padding-top: 2px;
+  font-size: 11.5px;
+  color: var(--fg-dim, #9aa7bb);
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-modal .lp-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lp-modal .lp-badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.lp-modal .lp-badge-page { color: var(--accent, #3b82f6); }
+.lp-modal .lp-badge-audio,
+.lp-modal .lp-badge-video { color: var(--good, #46c98b); }
+.lp-modal .lp-badge-question { color: var(--warn, #f0b442); }
+
+.lp-modal .lp-go {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg, #e8edf5);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.lp-modal .lp-go:hover:not(:disabled) {
+  color: var(--accent, #3b82f6);
+  text-decoration: underline;
+}
+
+.lp-modal .lp-qtext {
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lp-modal .lp-reveal-btn {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.lp-modal .lp-answer {
+  padding: 5px 8px;
+  border-left: 2px solid var(--good, #46c98b);
+  background: rgba(70, 201, 139, .08);
+  border-radius: 0 6px 6px 0;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lp-modal .lp-item-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lp-modal .lp-act {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.lp-modal .lp-act-del:hover:not(:disabled) {
+  border-color: rgba(239, 68, 68, .7);
+  color: #fca5a5;
+}
+
+.lp-modal .lp-box button:focus-visible,
+.lp-modal .lp-box select:focus-visible,
+.lp-modal .lp-box textarea:focus-visible {
+  outline: 2px solid var(--accent, #3b82f6);
+  outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+  .lp-modal .lp-box {
+    width: 94vw;
+    max-height: 92vh;
+    padding: 10px;
+  }
+
+  .lp-modal .lp-level {
+    max-width: 170px;
+  }
+
+  .lp-modal .lp-media-pick {
+    flex: 1 1 100%;
+  }
+
+  .lp-modal .lp-item {
+    gap: 6px;
+    padding: 7px;
+  }
+}

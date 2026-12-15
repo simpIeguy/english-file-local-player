@@ -427,20 +427,71 @@ def unit_sort_key(uid):
     return (1, 0, "", uid or "~")
 
 
+_WEBVTT_HEADER_RE = re.compile(r"^WEBVTT(?:[ \t].*)?$")
+_VTT_TIMESTAMP = r"(?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9]\.[0-9]{3}"
+_VTT_TIMING_RE = re.compile(rf"{_VTT_TIMESTAMP}[ \t]+-->[ \t]+{_VTT_TIMESTAMP}(?:[ \t].*)?")
+
+
+def is_webvtt_source(path, root=None):
+    """Return True when ``path`` is a WebVTT file inside ``root`` (if given)."""
+    try:
+        candidate = Path(path).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    if root is not None:
+        try:
+            if not candidate.is_relative_to(Path(root).resolve()):
+                return False
+        except (OSError, RuntimeError):
+            return False
+    try:
+        with candidate.open("r", encoding="utf-8-sig") as fh:
+            header = fh.readline().rstrip("\r\n")
+            if not _WEBVTT_HEADER_RE.fullmatch(header):
+                return False
+            # Keep decoding to EOF even after a cue, to reject invalid UTF-8.
+            found = False
+            block = []
+            for raw in fh:
+                if found:
+                    continue
+                line = raw.strip()
+                if not line:
+                    block.clear()
+                elif len(block) < 3:
+                    # A cue starts with an optional ID, timing, then payload.
+                    block.append(line)
+                    if len(block) >= 2 and block[0].split()[0] not in ("NOTE", "STYLE", "REGION"):
+                        found = bool(_VTT_TIMING_RE.fullmatch(block[-2])) and "-->" not in line
+            return found
+    except (OSError, UnicodeError):
+        return False
+
+
 def index_video(level_dir):
     d = os.path.join(level_dir, "Video")
     entries = []
     if not os.path.isdir(d):
         return entries, 0, 0, 0, []
 
-    files = sorted(f for f in os.listdir(d) if f.lower().endswith(".mp4"))
+    root = os.path.dirname(os.path.abspath(level_dir))
+    names = sorted(os.listdir(d))
+    files = [f for f in names if f.lower().endswith(".mp4")]
+    vtt_by_stem = {}
+    for f in names:
+        if not f.lower().endswith(".vtt"):
+            continue
+        path = os.path.join(d, f)
+        if is_webvtt_source(path, root):
+            vtt_by_stem[os.path.splitext(f)[0].casefold()] = path
+
     groups = OrderedDict()
     for f in files:
         stem = f[:-4]
         is_sub = stem.endswith("_sub")
         base = stem[:-4] if is_sub else stem
         g = groups.setdefault(base, {"rel": None, "sub": None})
-        rp = rel_path(os.path.join(d, f))
+        rp = rel_path(os.path.join(d, f), root)
         if is_sub:
             g["sub"] = rp
         else:
@@ -450,6 +501,10 @@ def index_video(level_dir):
         uid, label = classify_video(base)
         rel = g["rel"] or g["sub"]
         sub = g["sub"] if g["rel"] else None
+        vtt = vtt_by_stem.get(base.casefold())
+        if vtt is None and g["sub"]:
+            sub_stem = os.path.splitext(os.path.basename(g["sub"]))[0]
+            vtt = vtt_by_stem.get(sub_stem.casefold())
         entries.append(
             {
                 "id": base,
@@ -457,6 +512,7 @@ def index_video(level_dir):
                 "label": label,
                 "rel_path": rel,
                 "sub_rel_path": sub,
+                "sub_vtt_rel_path": rel_path(vtt, root) if vtt else None,
                 "transcript": None,
             }
         )
@@ -688,6 +744,40 @@ def enrich_video_from_scripts(level_dir, video_entries):
             pick[0]["transcript"] = body
 
 
+def _parse_vtt_text(path):
+    """Reuse the lower-level WebVTT parser (lazy import avoids a cycle)."""
+    try:
+        from .indexer_lower import _parse_vtt_transcript
+    except ImportError:  # pragma: no cover - direct execution
+        from indexer_lower import _parse_vtt_transcript  # type: ignore
+    return _parse_vtt_transcript(path)
+
+
+def enrich_video_from_vtt(level_dir, video_entries):
+    """Fill empty video transcripts from their adjacent WebVTT track.
+
+    Run after :func:`enrich_video_from_scripts`: an available PDF video script
+    keeps precedence, and only missing transcripts are filled here.
+    """
+    if not video_entries:
+        return
+    vid_dir = os.path.join(level_dir, "Video")
+    for entry in video_entries:
+        if (entry.get("transcript") or "").strip():
+            continue
+        rel = entry.get("sub_vtt_rel_path")
+        if not rel:
+            continue
+        path = os.path.join(vid_dir, os.path.basename(rel))
+        try:
+            text = _parse_vtt_text(path)
+        except (OSError, UnicodeError):
+            entry["sub_vtt_rel_path"] = None
+            continue
+        if text:
+            entry["transcript"] = text
+
+
 # ---------------------------------------------------------------------------
 # Answer keys
 # ---------------------------------------------------------------------------
@@ -803,9 +893,10 @@ def build_level(meta, source_root=None):
         level_dir, "WB Audio", "wb", wb_parsed, wb_orphan
     )
 
-    # video
+    # video (PDF scripts win; adjacent WebVTT fills the remaining gaps)
     video, vid_disk, vid_records, vid_pairs, vid_without = index_video(level_dir)
     enrich_video_from_scripts(level_dir, video)
+    enrich_video_from_vtt(level_dir, video)
 
     # answer keys
     sb_map, wb_map, sb_key_file, wb_key_file = index_answer_keys(level_dir)

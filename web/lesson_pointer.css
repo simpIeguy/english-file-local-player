@@ -1,0 +1,67 @@
+.lesson-pointer-overlay {
+  position: absolute;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lesson-pointer-overlay[hidden] {
+  display: none;
+}
+
+.lesson-pointer-overlay[data-mode="laser"] {
+  cursor: none;
+}
+
+.lesson-pointer-overlay[data-mode="spotlight"] {
+  cursor: crosshair;
+}
+
+.lesson-pointer-trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.lesson-pointer-dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, #fff 0%, #ff3b30 42%, rgba(255, 59, 48, 0.9) 100%);
+  box-shadow:
+    0 0 8px 2px rgba(255, 59, 48, 0.85),
+    0 0 18px 5px rgba(255, 59, 48, 0.45);
+  will-change: transform, opacity;
+}
+
+.lesson-pointer-dot[hidden] {
+  display: none;
+}
+
+.lesson-pointer-spotlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --spot-x: 50%;
+  --spot-y: 50%;
+  --spot-r: 110px;
+  background: radial-gradient(
+    circle var(--spot-r) at var(--spot-x) var(--spot-y),
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 76%,
+    rgba(6, 9, 15, 0.74) 100%
+  );
+}
+
+.lesson-pointer-spotlight[hidden] {
+  display: none;
+}

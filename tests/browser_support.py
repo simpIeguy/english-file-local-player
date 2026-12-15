@@ -150,11 +150,14 @@ def _launch_cdp_browser(chrome_exe: str, url: str, prof_dir: Path):
     dp_file = prof_dir / "DevToolsActivePort"
     dp = None
     for _ in range(120):
-        if dp_file.exists():
+        try:
             lines = dp_file.read_text(encoding="utf-8", errors="ignore").splitlines()
-            if lines:
-                dp = int(lines[0])
-                break
+        except (FileNotFoundError, PermissionError):
+            # Chrome can create the file before releasing its write handle.
+            lines = []
+        if lines and lines[0].isdigit():
+            dp = int(lines[0])
+            break
         time.sleep(0.05)
     if not dp:
         proc.kill()

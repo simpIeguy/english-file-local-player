@@ -37,6 +37,64 @@ class RevisionTests(unittest.TestCase):
             json_files.write_json(path, {"unit": label})
             self.assertEqual(json_files.read_index(path)["unit"], label)
 
+    def test_fast_jpeg_and_offline_fallback_preserve_color_and_dimensions(self):
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=180, height=120)
+            page.draw_rect((20, 20, 80, 80), fill=(1, 0, 0))
+            pix = page.get_pixmap()
+            with patch.object(pdf_renderer, "Image", None):
+                offline = pdf_renderer._encode_jpeg(pix)
+            with patch.object(pymupdf.Pixmap, "tobytes", side_effect=AssertionError("unexpected fallback")):
+                fast = pdf_renderer._encode_jpeg(pix)
+            with patch.object(pdf_renderer.Image, "frombytes", side_effect=OSError("codec unavailable")):
+                self.assertEqual(pdf_renderer._encode_jpeg(pix), offline)
+        for data in (fast, offline):
+            self.assertTrue(data.startswith(b"\xff\xd8"))
+            decoded = pymupdf.Pixmap(data)
+            self.assertEqual((decoded.width, decoded.height), (180, 120))
+            red, green, blue = decoded.pixel(50, 50)
+            self.assertGreater(red, 240)
+            self.assertLess(max(green, blue), 15)
+
+    def test_jpeg_cache_byte_total_tracks_replace_and_clear(self):
+        pdf_renderer._cache_put(("a", 1, 1.0), b"x" * 10)
+        pdf_renderer._cache_put(("a", 2, 1.0), b"y" * 7)
+        self.assertEqual(pdf_renderer.cache_info()["bytes"], 17)
+        # Replacing an existing key must not double count the old payload.
+        pdf_renderer._cache_put(("a", 1, 1.0), b"z" * 4)
+        info = pdf_renderer.cache_info()
+        self.assertEqual(info["size"], 2)
+        self.assertEqual(info["bytes"], 11)
+        self.assertEqual(info["bytes"], sum(len(v) for v in pdf_renderer._CACHE.values()))
+        pdf_renderer.clear_cache()
+        cleared = pdf_renderer.cache_info()
+        self.assertEqual((cleared["size"], cleared["bytes"]), (0, 0))
+
+    def test_jpeg_cache_oversized_page_bypasses_without_evicting(self):
+        with patch.object(pdf_renderer, "_CACHE_MAX_BYTES", 8):
+            pdf_renderer._cache_put(("keep",), b"k" * 8)
+            before = pdf_renderer.cache_info()
+            pdf_renderer._cache_put(("huge",), b"h" * 9)
+            after = pdf_renderer.cache_info()
+        self.assertIsNone(pdf_renderer._cache_get(("huge",)))
+        self.assertIsNotNone(pdf_renderer._cache_get(("keep",)))
+        self.assertEqual((after["size"], after["bytes"]),
+                         (before["size"], before["bytes"]))
+
+    def test_jpeg_cache_evicts_lru_on_byte_budget(self):
+        with patch.object(pdf_renderer, "_CACHE_MAX_BYTES", 10):
+            pdf_renderer._cache_put(("p1",), b"1" * 4)
+            pdf_renderer._cache_put(("p2",), b"2" * 4)
+            pdf_renderer._cache_put(("p3",), b"3" * 4)  # 12 > 10 -> evict p1
+            self.assertIsNone(pdf_renderer._cache_get(("p1",)))
+            pdf_renderer._cache_get(("p2",))             # p2 becomes most recent
+            pdf_renderer._cache_put(("p4",), b"4" * 4)   # 12 > 10 -> evict p3
+            info = pdf_renderer.cache_info()
+        self.assertIsNone(pdf_renderer._cache_get(("p3",)))
+        self.assertIsNotNone(pdf_renderer._cache_get(("p2",)))
+        self.assertIsNotNone(pdf_renderer._cache_get(("p4",)))
+        self.assertEqual((info["size"], info["bytes"]), (2, 8))
+
     def test_concurrent_requests_render_page_once(self):
         path = self.folder / "lesson.pdf"
         with pymupdf.open() as doc:
@@ -541,6 +599,20 @@ with TestClient(app) as cli:
     assert r1.status_code == 200 and r1.json()['status'] == 'available'
     r3 = cli.get('/api/levels/05_intermediate_plus/books/sb/page/3/text')
     assert r3.status_code == 200 and r3.json()['status'] == 'no_text'
+    url = '/api/levels/05_intermediate_plus/books/sb/page/1'
+    first = cli.get(url)
+    repeat = cli.get(url)
+    assert first.status_code == repeat.status_code == 200
+    assert first.content == repeat.content
+    for response, expected in (
+        (first, {'book_lookup', 'pdf_wait', 'pdf_load', 'pdf_render', 'jpeg_encode'}),
+        (repeat, {'book_lookup', 'jpeg_hit'}),
+    ):
+        fields = response.headers['server-timing'].split(', ')
+        metrics = dict(field.split(';dur=') for field in fields)
+        assert set(metrics) == expected, metrics
+        assert all(float(ms) >= 0 for ms in metrics.values())
+        assert response.headers['cache-control'] == 'private, max-age=3600'
 """
         subprocess.run([sys.executable, "-c", code], env=env, check=True)
 

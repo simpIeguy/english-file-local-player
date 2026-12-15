@@ -1,0 +1,113 @@
+.ll-box {
+  width: min(920px, 96vw);
+  max-height: 94dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ll-head {
+  margin-bottom: 0;
+  gap: 8px;
+}
+
+.ll-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ll-meta {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ll-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ll-error {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+  font-size: 12.5px;
+}
+
+.ll-body {
+  flex: 1 1 auto;
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.ll-empty {
+  text-align: center;
+  padding: 24px 12px;
+}
+
+.ll-page-frame {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ll-page-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(94dvh - 96px);
+  width: auto;
+  height: auto;
+  border-radius: 4px;
+}
+
+.ll-curtains {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ll-curtain {
+  position: absolute;
+  box-sizing: border-box;
+  background: #1a2230;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 3px;
+}
+
+@media (max-width: 480px) {
+  .ll-box {
+    width: 98vw;
+    max-height: 96dvh;
+    padding: 8px;
+    gap: 6px;
+    border-radius: 10px;
+  }
+
+  .ll-body {
+    padding: 4px;
+  }
+
+  .ll-page-img {
+    max-height: calc(96dvh - 80px);
+  }
+}

@@ -69,13 +69,13 @@ REQUIREMENTS = PROJECT_ROOT / "requirements.txt"
 COPY_ITEMS = [
     ("dir", "src"),
     ("dir", "web"),
-    ("dir", "docs"),
     ("file", "README.md"),
     ("file", "LICENSE"),
 ]
 
 # Gate 11: exactly what the light macOS/Linux archive carries.
-LIGHT_DIR_ITEMS = ("src", "web", "docs")
+LIGHT_DIR_ITEMS = ("src", "web")
+PUBLIC_DOCS = ("docs/preview_main.png", "docs/preview_split.png", "docs/revision/CHANGELOG.md")
 LIGHT_ROOT_FILES = ("requirements.txt", "setup_and_run.sh", "setup_and_run.bat",
                     "README.md", "LICENSE")
 # The auto-pin data files normally ride inside src/; the Gate 11 spec also lists
@@ -262,6 +262,14 @@ def prune_site_packages() -> int:
     return removed
 
 
+def copy_public_docs(bundle: Path) -> None:
+    # Internal audit reports and local test paths stay out of both packages.
+    for name in PUBLIC_DOCS:
+        target = bundle / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(PROJECT_ROOT / name, target)
+
+
 def copy_project() -> list[str]:
     copied = []
     for kind, name in COPY_ITEMS:
@@ -280,7 +288,8 @@ def copy_project() -> list[str]:
             shutil.copy2(src, dst)
         copied.append(name)
         log(f"  copied        : {name}")
-    return copied
+    copy_public_docs(BUNDLE)
+    return copied + list(PUBLIC_DOCS)
 
 
 def verify_default_pins(bundle: Path) -> None:
@@ -333,6 +342,7 @@ def _stage_light_bundle() -> None:
     if LIGHT_BUNDLE.exists():
         shutil.rmtree(LIGHT_BUNDLE)
     LIGHT_BUNDLE.mkdir(parents=True)
+    copy_public_docs(LIGHT_BUNDLE)
 
     for name in LIGHT_DIR_ITEMS:
         src = PROJECT_ROOT / name

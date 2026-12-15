@@ -6,6 +6,14 @@
   <title>English File · Local Player</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/curtains.css">
+  <link rel="stylesheet" href="/static/lesson_pointer.css">
+  <link rel="stylesheet" href="/static/lesson_timer.css">
+  <link rel="stylesheet" href="/static/video_practice.css">
+  <link rel="stylesheet" href="/static/level_search.css">
+  <link rel="stylesheet" href="/static/vocabulary.css">
+  <link rel="stylesheet" href="/static/lesson_plan.css">
+  <link rel="stylesheet" href="/static/live_lesson.css">
 </head>
 <body>
   <header id="topbar">
@@ -44,11 +52,14 @@
 
     <div class="pill-group zoom" id="zoom-capsule" role="group" aria-label="Zoom">
       <button id="zoom-out" title="Zoom out (Ctrl + wheel)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-      <span id="zoom-value" class="muted readout" title="100% = Fit">100%</span>
+      <span id="zoom-value" class="muted readout" contenteditable="plaintext-only" inputmode="numeric"
+            role="textbox" aria-label="Zoom percentage" aria-describedby="zoom-hint"
+            spellcheck="false" title="Type 75–400% and press Enter (100% = Fit)">100%</span>
       <button id="zoom-in" title="Zoom in (Ctrl + wheel)"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <button id="zoom-fit" class="active" title="Fit whole page">Fit</button>
       <button id="zoom-width" title="Fit to width">W</button>
     </div>
+    <span id="zoom-hint" class="sr-only">Zoom from 75 to 400 percent. Press Enter to apply, Escape to cancel.</span>
 
     <span class="tb-sep" aria-hidden="true"></span>
 
@@ -71,6 +82,11 @@
       </button>
     </div>
 
+    <button id="present-toggle" class="mode-btn" aria-pressed="false" aria-keyshortcuts="F8"
+            title="Present this book (F8)">Present</button>
+    <button id="present-audio" class="mode-btn hidden" title="Play / Pause the active audio">Play</button>
+    <button id="live-btn" class="mode-btn hidden" aria-pressed="false" title="Share or follow one SB or WB page in this LAN classroom">Share page</button>
+
     <button id="sidebar-toggle-btn" class="icon-btn active" aria-controls="sidebar" aria-expanded="true" title="Toggle side panel (Media &amp; Keys)">
       <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
@@ -80,6 +96,9 @@
     </button>
 
     <div class="tb-right">
+      <button id="level-search-btn" class="mode-btn" title="Search books and transcripts (/)" aria-controls="level-search">Find</button>
+      <button id="vocabulary-btn" class="mode-btn" title="Open vocabulary or save selected text" aria-controls="vocabulary-modal">Words</button>
+      <button id="plan-btn" class="mode-btn hidden" title="Lesson plan for this level" aria-controls="plan-modal">Plan</button>
       <button id="profile-btn" class="icon-btn profile-btn" title="Profile">
         <span class="profile-dot" aria-hidden="true"></span>
         <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -89,6 +108,8 @@
       <button id="setup-btn" class="icon-btn" title="Library setup — choose the English File folder (⚙)">⚙</button>
       <button id="fs-btn" class="icon-btn" title="Fullscreen">⛶</button>
     </div>
+    <button id="topbar-more" class="mode-btn" aria-expanded="false" aria-controls="topbar-extra" aria-label="More controls"><span>More</span></button>
+    <div id="topbar-extra" class="hidden" role="group" aria-label="Book and display settings"></div>
   </header>
 
   <main id="layout">
@@ -100,6 +121,14 @@
           <button data-tool="highlighter" title="Highlighter (H)">Highlighter</button>
           <button data-tool="eraser" title="Eraser — remove strokes (E)">Eraser</button>
           <button data-tool="text" title="Text box — click page to type (T)">Text</button>
+        </div>
+        <div class="seg lesson-tools" role="group" aria-label="Lesson tools">
+          <button id="lesson-curtains" aria-pressed="false" title="Drag to cover an area. Click a cover to reveal it.">Curtains</button>
+          <button id="curtain-show" class="hidden">Reveal all</button>
+          <button id="curtain-hide" class="hidden">Cover all</button>
+          <button id="lesson-laser" aria-pressed="false">Laser</button>
+          <button id="lesson-spotlight" aria-pressed="false">Spotlight</button>
+          <button id="lesson-timer-toggle" aria-pressed="false" aria-controls="lesson-timer">Timer</button>
         </div>
         <div class="colors" id="tool-colors" role="group" aria-label="Colour">
           <button data-color="#ef4444" style="--c:#ef4444" class="color-swatch" title="Red"></button>
@@ -120,6 +149,7 @@
       </div>
 
       <div id="workspace-panes">
+        <div id="lesson-timer" class="hidden"></div>
         <section id="viewer">
           <div id="draft-banner" class="draft-banner hidden" role="region" aria-label="Unsaved drawing draft">
             <div class="draft-banner-main">
@@ -228,6 +258,10 @@
     </aside>
   </main>
 
+  <div id="level-search" class="modal hidden"></div>
+  <div id="vocabulary-modal" class="modal hidden"></div>
+  <div id="plan-modal" class="modal hidden"></div>
+  <div id="live-modal" class="modal hidden"></div>
   <div id="setup-modal" class="modal hidden">
     <div class="modal-box setup-box">
       <div class="modal-head">
@@ -267,8 +301,22 @@
         <div class="setup-bar"><div id="setup-bar-fill"></div></div>
         <div id="setup-status" class="muted"></div>
       </div>
+      <details id="setup-db" class="setup-db hidden">
+        <summary>Database</summary>
+        <div class="setup-db-body">
+          <p class="setup-note">
+            Back up saved work for all profiles on this computer.
+            App settings and unsaved browser drafts are excluded.
+          </p>
+          <div class="setup-db-actions">
+            <button id="setup-db-check" type="button">Check database</button>
+            <button id="setup-db-backup" type="button">Back up database</button>
+          </div>
+          <p id="setup-db-status" class="setup-db-status muted" role="status" aria-live="polite"></p>
+        </div>
+      </details>
       <div class="modal-footer">
-        <span class="muted">English File Local Player <span class="app-ver">v1.3.7</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.8</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
       </div>
     </div>
   </div>
@@ -319,7 +367,7 @@
         <div id="profiles-admin-err" class="setup-error hidden"></div>
       </div>
       <div class="modal-footer">
-        <span class="muted">English File Local Player <span class="app-ver">v1.3.7</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.8</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
       </div>
     </div>
   </div>
@@ -352,7 +400,10 @@
         <span id="vm-title">Video</span>
         <button id="vm-close" title="Close">✕</button>
       </div>
-      <video id="vm-video" controls playsinline></video>
+      <div class="vm-content">
+        <video id="vm-video" controls playsinline></video>
+        <div id="vm-transcript" class="text-body transcript-body vm-transcript hidden" role="region" aria-label="Video transcript" tabindex="0"></div>
+      </div>
       <div class="modal-controls">
         <span class="muted">Speed</span>
         <button data-rate="0.75">0.75×</button>
@@ -360,9 +411,12 @@
         <button data-rate="1.0" class="active">1.0×</button>
         <button data-rate="1.25">1.25×</button>
         <button id="vm-subs" class="hidden">Subtitles: OFF</button>
+        <span id="vm-subs-status" class="muted" role="status"></span>
         <button id="vm-transcript-btn" class="hidden" aria-expanded="false" aria-controls="vm-transcript">Transcript</button>
+        <button id="vm-practice-btn" aria-expanded="false" aria-controls="vm-practice">Practice</button>
       </div>
-      <div id="vm-transcript" class="text-body transcript-body vm-transcript hidden"></div>
+      <div id="vm-practice" class="hidden"></div>
+      <div id="vm-practice-status" role="status" class="muted"></div>
     </div>
   </div>
 
@@ -381,6 +435,9 @@
         <div class="help-item"><kbd>Ctrl+Z</kbd><span>Undo last stroke</span></div>
         <div class="help-item"><kbd>Space</kbd><span>Play / Pause active audio</span></div>
         <div class="help-item"><kbd>←</kbd> / <kbd>→</kbd><span>Previous / Next page</span></div>
+        <div class="help-item"><kbd>F8</kbd><span>Start or exit presentation</span></div>
+        <div class="help-item"><kbd>/</kbd><span>Search this level</span></div>
+        <div class="help-item"><kbd>PageUp</kbd> / <kbd>PageDown</kbd><span>Previous / next page in presentation</span></div>
         <div class="help-item"><kbd>Ctrl+Wheel</kbd><span>Smooth zoom (75%–400%)</span></div>
         <div class="help-item"><kbd>Esc</kbd><span>Close dialog / exit edit / reset to Cursor</span></div>
       </div>

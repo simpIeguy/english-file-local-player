@@ -1,0 +1,184 @@
+/* Video practice bar — compact responsive controls for A/B loop,
+ * timed cues, Repeat Cue, Shadowing, and Listening exercise. */
+
+.vp-root {
+  margin-top: 9px;
+  padding: 8px 10px;
+  background: var(--bg-2, #161b24);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vp-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vp-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vp-btn {
+  height: 27px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  line-height: 1;
+  background: var(--bg-3, #1e2531);
+  color: var(--fg, #e8edf5);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vp-btn:hover:not(:disabled) {
+  border-color: var(--accent, #3b82f6);
+}
+
+.vp-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.vp-btn.active {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: var(--accent, #3b82f6);
+  color: var(--fg, #e8edf5);
+}
+
+.vp-btn-icon {
+  padding: 0 8px;
+  font-weight: 700;
+}
+
+.vp-readout {
+  font-size: 12px;
+  color: var(--fg-dim, #9aa7bb);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vp-status {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--fg-dim, #9aa7bb);
+}
+
+.vp-status:empty {
+  display: none;
+}
+
+.vp-cue-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--bg-3, #1e2531);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 6px;
+}
+
+.vp-cue-card-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg, #e8edf5);
+  word-break: break-word;
+}
+
+.vp-cue-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vp-cues {
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  background: var(--bg-3, #1e2531);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 6px;
+}
+
+.vp-cue {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--fg, #e8edf5);
+  cursor: pointer;
+}
+
+.vp-cue:hover {
+  background: var(--bg-4, #27303e);
+  border-color: var(--line, #2b3444);
+}
+
+.vp-cue.is-active {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: var(--accent, #3b82f6);
+}
+
+.vp-cue-time {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--fg-dim, #9aa7bb);
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-cue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+@media (max-width: 720px) {
+  .vp-root {
+    padding: 7px 8px;
+    gap: 6px;
+  }
+
+  .vp-bar {
+    gap: 6px;
+  }
+
+  .vp-status {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .vp-cue-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vp-cue-card-actions {
+    justify-content: flex-end;
+  }
+
+  .vp-cues {
+    max-height: 140px;
+  }
+}

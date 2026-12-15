@@ -14,10 +14,17 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from io import BytesIO
 from math import atan2, degrees
 from pathlib import Path
+from time import perf_counter
 
 import pymupdf
+
+try:
+    from PIL import Image
+except ImportError:  # Existing offline installations can still use MuPDF.
+    Image = None
 
 # --- open-document cache ---------------------------------------------------
 # Gate 7: bounded LRU of open documents (a level has up to 3 books, so 10 is
@@ -25,14 +32,24 @@ import pymupdf
 # public so the background indexers can serialize their raw PyMuPDF access on
 # the exact same primitive used here.
 MAX_OPEN_DOCS = 10
-_DOC_LOCK = threading.Lock()
+# Search reuses page_text while holding the same lock through cache publication.
+_DOC_LOCK = threading.RLock()
 DOC_LOCK = _DOC_LOCK
 _DOCS: "OrderedDict[str, pymupdf.Document]" = OrderedDict()
+_SEARCH_TEXT: OrderedDict[tuple[str, int], bytes] = OrderedDict()
+_SEARCH_MAX_PAGES = 1024
+_SEARCH_PAGE_BYTES = 8192  # 8 MiB total UTF-8 payload at most
 
 # --- rendered-JPEG LRU cache ----------------------------------------------
+# Bounded both by entry count and by total JPEG payload, so a handful of very
+# large pages cannot make the process grow without limit.  ``_CACHE_BYTES``
+# mirrors ``sum(len(v) for v in _CACHE.values())`` exactly and is only ever
+# adjusted while ``_CACHE_LOCK`` is held.
 _CACHE_LOCK = threading.RLock()
 _CACHE: "OrderedDict[tuple, bytes]" = OrderedDict()
 _CACHE_MAX = 80
+_CACHE_MAX_BYTES = 64 * 1024 * 1024  # 64 MiB total JPEG payload budget
+_CACHE_BYTES = 0
 
 SCALE_MIN = 0.5
 SCALE_MAX = 3.0
@@ -89,6 +106,8 @@ def _get_doc(key: str) -> "pymupdf.Document":
     _DOCS[key] = doc
     while len(_DOCS) > MAX_OPEN_DOCS:
         _old_key, old_doc = _DOCS.popitem(last=False)
+        for key_to_drop in [k for k in _SEARCH_TEXT if k[0] == _old_key]:
+            del _SEARCH_TEXT[key_to_drop]
         try:
             old_doc.close()
         except Exception:  # noqa: BLE001 - best effort
@@ -105,11 +124,22 @@ def _cache_get(key: tuple):
 
 
 def _cache_put(key: tuple, data: bytes) -> None:
+    global _CACHE_BYTES
+    size = len(data)
     with _CACHE_LOCK:
+        old = _CACHE.pop(key, None)
+        if old is not None:
+            # Replace keeps the byte total exact instead of double counting.
+            _CACHE_BYTES -= len(old)
+        if size > _CACHE_MAX_BYTES:
+            # A single page larger than the whole budget would evict every
+            # other page and still not fit: bypass it without touching them.
+            return
         _CACHE[key] = data
-        _CACHE.move_to_end(key)
-        while len(_CACHE) > _CACHE_MAX:
-            _CACHE.popitem(last=False)
+        _CACHE_BYTES += size
+        while len(_CACHE) > _CACHE_MAX or _CACHE_BYTES > _CACHE_MAX_BYTES:
+            _, evicted = _CACHE.popitem(last=False)
+            _CACHE_BYTES -= len(evicted)
 
 
 def page_count(abs_path) -> int:
@@ -119,13 +149,29 @@ def page_count(abs_path) -> int:
         return _get_doc(key).page_count
 
 
+def _encode_jpeg(pix: pymupdf.Pixmap) -> bytes:
+    if Image is not None:
+        try:
+            # The renderer produces opaque RGB. Avoid an extra full-sized
+            # bytes copy and retain full chroma resolution for colored text.
+            with Image.frombytes("RGB", (pix.width, pix.height), pix.samples_mv) as image:
+                output = BytesIO()
+                image.save(output, "JPEG", quality=JPEG_QUALITY, subsampling=0,
+                           dpi=(pix.xres, pix.yres))
+                return output.getvalue()
+        except (OSError, ValueError, TypeError, ImportError, KeyError):
+            # Missing JPEG support or an older decoder without buffer support.
+            pass
+    return pix.tobytes("jpeg", jpg_quality=JPEG_QUALITY)
+
+
 def _placeholder_jpeg(page, scale: float) -> bytes:
     """White page-sized JPEG used when a broken XObject blocks rendering."""
     w = max(1, int(page.rect.width * scale))
     h = max(1, int(page.rect.height * scale))
     pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h))
     pix.clear_with(255)
-    return pix.tobytes("jpeg", jpg_quality=JPEG_QUALITY)
+    return _encode_jpeg(pix)
 
 
 def _scrub_watermark(page, pix, scale: float) -> int:
@@ -199,12 +245,14 @@ def _scan_scale(page, scale: float) -> float:
     return scale
 
 
-def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> bytes:
+def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE,
+                     *, timings: dict[str, float] | None = None) -> bytes:
     """Render one 1-based page to JPEG bytes.
 
     ``scale`` is clamped to ``[SCALE_MIN, SCALE_MAX]`` and ``page_num`` is
     validated against the document length.  Raises ``ValueError`` for an
-    out-of-range page so the caller can answer with HTTP 404.
+    out-of-range page so the caller can answer with HTTP 404. Optional
+    timings are in milliseconds and belong to this request only.
     """
     key_path = _doc_key(abs_path)
     scale = _clamp_scale(scale)
@@ -213,13 +261,22 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
         raise ValueError("page_num must be >= 1")
 
     cache_key = (key_path, page_num, round(scale, 2))
+    started = perf_counter()
     cached = _cache_get(cache_key)
     if cached is not None:
+        if timings is not None:
+            timings["jpeg_hit"] = (perf_counter() - started) * 1000
         return cached
 
+    waiting = perf_counter()
     with _DOC_LOCK:
+        acquired = perf_counter()
+        if timings is not None:
+            timings["pdf_wait"] = (acquired - waiting) * 1000
         cached = _cache_get(cache_key)
         if cached is not None:
+            if timings is not None:
+                timings["jpeg_hit"] = (perf_counter() - acquired) * 1000
             return cached
         doc = _get_doc(key_path)
         if page_num > doc.page_count:
@@ -227,6 +284,9 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
                 "page_num %d out of range (1..%d)" % (page_num, doc.page_count)
             )
         page = doc.load_page(page_num - 1)
+        rendering = perf_counter()
+        if timings is not None:
+            timings["pdf_load"] = (rendering - acquired) * 1000
         try:
             scale = _scan_scale(page, scale)
             pix = page.get_pixmap(
@@ -234,19 +294,30 @@ def render_page_jpeg(abs_path, page_num: int, scale: float = DEFAULT_SCALE) -> b
             )
             # Gate 12: erase the "www.frenglish.ru" watermark in memory only.
             _scrub_watermark(page, pix, scale)
-            data = pix.tobytes("jpeg", jpg_quality=JPEG_QUALITY)
+            encoding = perf_counter()
+            data = _encode_jpeg(pix)
         except Exception:
             # Broken image XObject etc. -- never fail the request, draw a
             # blank page instead so the UI can still tell the page exists.
             data = _placeholder_jpeg(page, scale)
-
+            if timings is not None:
+                timings["pdf_placeholder"] = (perf_counter() - rendering) * 1000
+        else:
+            if timings is not None:
+                timings["pdf_render"] = (encoding - rendering) * 1000
+                timings["jpeg_encode"] = (perf_counter() - encoding) * 1000
         _cache_put(cache_key, data)
     return data
 
 
 def cache_info() -> dict:
     with _CACHE_LOCK:
-        return {"size": len(_CACHE), "max": _CACHE_MAX}
+        return {
+            "size": len(_CACHE),
+            "max": _CACHE_MAX,
+            "bytes": _CACHE_BYTES,
+            "max_bytes": _CACHE_MAX_BYTES,
+        }
 
 
 def _sort_lines_reading_order(lines: list[dict]) -> list[dict]:
@@ -342,12 +413,33 @@ def page_text(abs_path, page_num: int) -> dict:
         return {"status": "available" if ordered else "no_text", "lines": ordered}
 
 
+def search_text(abs_path, page_num: int) -> str | None:
+    """Cache only copyable, normalized text while the corresponding PDF is open."""
+    key = (_doc_key(abs_path), page_num)
+    with _DOC_LOCK:
+        cached = _SEARCH_TEXT.get(key)
+        if cached is not None:
+            _SEARCH_TEXT.move_to_end(key)
+            return cached.decode("utf-8")
+        data = page_text(abs_path, page_num)
+        if data["status"] == "restricted":
+            return None
+        text = " ".join(" ".join(line["text"] for line in data["lines"]).split())
+        payload = text.encode("utf-8")
+        if len(payload) <= _SEARCH_PAGE_BYTES:
+            _SEARCH_TEXT[key] = payload
+            if len(_SEARCH_TEXT) > _SEARCH_MAX_PAGES:
+                _SEARCH_TEXT.popitem(last=False)
+        return text
+
+
 def clear_cache() -> None:
     """Drop every open document and rendered page (called after re-indexing).
 
     Re-pointing the library at a different folder must not leave stale PDF
     handles or an image cache keyed on the previous files.
     """
+    global _CACHE_BYTES
     with _DOC_LOCK:
         for doc in _DOCS.values():
             try:
@@ -355,5 +447,7 @@ def clear_cache() -> None:
             except Exception:  # noqa: BLE001 - best effort
                 pass
         _DOCS.clear()
+        _SEARCH_TEXT.clear()
         with _CACHE_LOCK:
             _CACHE.clear()
+            _CACHE_BYTES = 0

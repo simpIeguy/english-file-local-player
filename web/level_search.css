@@ -1,0 +1,178 @@
+/* Level search — dark, responsive modal for transcript and PDF text search.
+ * Scoped to #level-search / .ls-* so no other view is affected.
+ * Fits a 390px-wide viewport without horizontal overflow. */
+
+#level-search .ls-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(720px, 94vw);
+  max-height: min(88vh, 760px);
+  padding: 12px;
+  background: var(--bg-2, #161b24);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
+  color: var(--fg, #e8edf5);
+  font: 13.5px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+}
+
+#level-search .ls-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#level-search .ls-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#level-search .ls-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+
+#level-search .ls-form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+#level-search .ls-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  cursor: text;
+}
+
+#level-search .ls-submit,
+#level-search .ls-cancel {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 14px;
+}
+
+#level-search .ls-submit.primary {
+  background: var(--accent-2, #2563eb);
+  border-color: var(--accent, #3b82f6);
+  color: #fff;
+  font-weight: 600;
+}
+
+#level-search .ls-submit.primary:hover:not(:disabled) {
+  background: var(--accent, #3b82f6);
+}
+
+#level-search .ls-status {
+  min-height: 16px;
+  font-size: 12.5px;
+  color: var(--fg-dim, #9aa7bb);
+}
+
+#level-search .ls-empty {
+  margin: 0;
+  padding: 6px 0;
+  color: var(--fg-dim, #9aa7bb);
+  font-size: 12.5px;
+}
+
+#level-search .ls-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+#level-search .ls-result {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 10px;
+  text-align: left;
+  white-space: normal;
+  background: var(--bg-3, #1e2531);
+  border: 1px solid var(--line, #2b3444);
+  border-radius: 8px;
+  color: var(--fg, #e8edf5);
+  cursor: pointer;
+}
+
+#level-search .ls-result:hover {
+  background: var(--bg-4, #27303e);
+  border-color: var(--accent, #3b82f6);
+}
+
+#level-search .ls-result-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+#level-search .ls-result-kind {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+#level-search .ls-kind-media { color: var(--good, #46c98b); }
+#level-search .ls-kind-page { color: var(--accent, #3b82f6); }
+
+#level-search .ls-result-where {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--fg-dim, #9aa7bb);
+  font-variant-numeric: tabular-nums;
+}
+
+#level-search .ls-result-snippet {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+#level-search .ls-result-snippet mark {
+  background: rgba(240, 180, 66, .3);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+#level-search .ls-box button:focus-visible,
+#level-search .ls-box input:focus-visible {
+  outline: 2px solid var(--accent, #3b82f6);
+  outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+  #level-search .ls-box {
+    width: 94vw;
+    max-height: 92vh;
+    padding: 10px;
+  }
+
+  #level-search .ls-input { flex: 1 1 100%; }
+
+  #level-search .ls-submit,
+  #level-search .ls-cancel { flex: 1 1 auto; }
+
+  #level-search .ls-result-head { flex-wrap: wrap; }
+
+  #level-search .ls-result-where { margin-left: 0; }
+}

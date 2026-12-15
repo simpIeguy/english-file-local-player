@@ -14,10 +14,13 @@ from contextlib import asynccontextmanager
 import os
 import secrets
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
 from pathlib import Path
+from time import perf_counter
+from typing import Literal
 
 try:
     from .json_files import read_index
@@ -28,7 +31,7 @@ except ImportError:  # standalone scripts
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 try:  # works with `python -m uvicorn src.server:app`
     from .config import (
@@ -83,7 +86,7 @@ USER_CONFIG_PATH = DATA_DIR / "user_config.json"
 _override_db = os.environ.get("EF_STATE_DB")
 STATE_DB_PATH = Path(_override_db) if _override_db else (DATA_DIR / "user_state.db")
 
-MEDIA_TYPES = {"mp3": "audio/mpeg", "mp4": "video/mp4"}
+MEDIA_TYPES = {"mp3": "audio/mpeg", "mp4": "video/mp4", "vtt": "text/vtt"}
 BOOK_KEYS = ("sb", "wb", "tg")
 MEDIA_KINDS = ("audio", "video", "jump")
 
@@ -184,7 +187,8 @@ def get_profile_id(request: Request) -> str:
     if not raw:
         return db.DEFAULT_PROFILE_ID
     profile = db.ensure_profile(raw)
-    if profile != raw and request.method not in {"GET", "HEAD", "OPTIONS"}:
+    if profile != raw and (request.method not in {"GET", "HEAD", "OPTIONS"}
+                           or request.headers.get("X-EF-Require-Profile") == "1"):
         raise HTTPException(status_code=409, detail="Profile no longer exists. Select a profile.")
     return profile
 
@@ -594,15 +598,20 @@ def book_page(
     request: Request,
     scale: float = Query(default=pdf_renderer.DEFAULT_SCALE),
 ) -> Response:
+    started = perf_counter()
     pdf_path = _book_page_path(level_id, book, request)
+    timings = {"book_lookup": (perf_counter() - started) * 1000}
     try:
-        data = pdf_renderer.render_page_jpeg(pdf_path, page_num, scale)
+        data = pdf_renderer.render_page_jpeg(pdf_path, page_num, scale, timings=timings)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(
         content=data,
         media_type="image/jpeg",
-        headers={"Cache-Control": "no-store" if book == "tg" else "private, max-age=3600"},
+        headers={
+            "Cache-Control": "no-store" if book == "tg" else "private, max-age=3600",
+            "Server-Timing": ", ".join(f"{key};dur={ms:.3f}" for key, ms in timings.items()),
+        },
     )
 
 
@@ -622,6 +631,272 @@ def book_page_text(level_id: str, book: str, page_num: int, request: Request) ->
 class StrokesBody(BaseModel):
     strokes: list
     base_revision: str | None = None
+
+
+class LiveCommand(BaseModel):
+    action: Literal["start", "update", "stop"]
+    token: str = Field(default="", max_length=128)
+    level_id: str = ""
+    book: Literal["sb", "wb"] | None = None
+    page: int = Field(default=1, ge=1)
+    epoch: int | None = None
+
+
+# A single teacher tab owns the session. Library changes and missed heartbeats
+# invalidate it without storing a token, profile or shared page on disk.
+_live_session = {}
+
+
+def _expire_live():
+    if (_live_session.get("expires", 0) <= perf_counter()
+            or _live_session.get("epoch") != _index_state["epoch"]
+            or _index_state["indexing"]):
+        _live_session.clear()
+
+
+@app.post("/api/live")
+def publish_live(body: LiveCommand, request: Request):
+    if not is_lan_mode() or not is_local_client(request) or request.headers.get("X-EF-Live") != "control":
+        raise HTTPException(403, "Sharing requires the LAN host")
+    with _index_lock:
+        _expire_live()
+        if body.action == "start":
+            if _live_session:
+                raise HTTPException(409, "Another tab is sharing")
+            token = secrets.token_urlsafe(24)
+        else:
+            if not _live_session or not secrets.compare_digest(body.token.encode(), _live_session["token"].encode()):
+                raise HTTPException(409, "Sharing ended")
+            if body.action == "stop":
+                _live_session.clear()
+                return {"active": False}
+            token = body.token
+        if body.epoch != _index_state["epoch"] or _index_state["indexing"]:
+            raise HTTPException(409, "Library changed")
+        profile = get_profile_id(request)
+        if _live_session and profile != _live_session["profile"]:
+            _live_session.clear()
+            raise HTTPException(409, "Profile changed")
+        if not body.book or not body.level_id:
+            raise HTTPException(422, "Select a book")
+        info = (_load_manifest(body.level_id).get("books") or {}).get(body.book) or {}
+        if body.page > (info.get("pages") or 0):
+            raise HTTPException(422, "Page unavailable")
+        _live_session.update(token=token, profile=profile, expires=perf_counter() + 12,
+                             level_id=body.level_id, book=body.book, page=body.page, epoch=body.epoch)
+    return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/live")
+def follow_live():
+    if not is_lan_mode():
+        raise HTTPException(403, "LAN mode is disabled")
+    result = {"active": False}
+    with _index_lock:
+        _expire_live()
+        if _live_session and not db.get_profile(_live_session["profile"]):
+            _live_session.clear()
+        if _live_session:
+            page = {k: _live_session[k] for k in ("level_id", "book", "page", "epoch")}
+            masks = db.get_curtains(page["level_id"], page["book"], page["page"], _live_session["profile"])
+            result = {"active": True, **page, "curtains": [
+                {k: item[k] for k in ("x", "y", "w", "h")}
+                for item in masks["items"] if not item["open"]
+            ]}
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+class PlanPage(BaseModel):
+    kind: Literal["page"]
+    book: Literal["sb", "wb", "tg"]
+    page: int = Field(ge=1)
+
+
+class PlanMedia(BaseModel):
+    kind: Literal["audio", "video"]
+    id: str = Field(min_length=1, max_length=512)
+
+
+class PlanQuestion(BaseModel):
+    kind: Literal["question"]
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(default="", max_length=500)
+
+
+class PlanBody(BaseModel):
+    items: list[PlanPage | PlanMedia | PlanQuestion]
+    base_revision: int = Field(ge=0, lt=2**53)
+
+
+@app.get("/api/plan/{level_id}")
+def get_plan(level_id: str, request: Request):
+    if not is_local_client(request):
+        raise HTTPException(403, "Lesson plans are local only")
+    _load_manifest(level_id)
+    return JSONResponse({**db.get_plan(get_profile_id(request), level_id), "editable": True},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/api/plan/{level_id}")
+def put_plan(level_id: str, request: Request, body: PlanBody):
+    if not is_local_client(request):
+        raise HTTPException(403, "Lesson plans are local only")
+    manifest = _load_manifest(level_id)
+    if len(body.items) > 60:
+        raise HTTPException(422, "Maximum 60 steps")
+    profile = get_profile_id(request)
+    saved = db.get_plan(profile, level_id)
+    if saved["revision"] != body.base_revision:
+        raise HTTPException(409, "Plan changed on another device")
+    for step in body.items:
+        unavailable = None
+        if isinstance(step, PlanPage):
+            info = (manifest.get("books") or {}).get(step.book) or {}
+            if step.page > (info.get("pages") or 0):
+                unavailable = "Page unavailable"
+        elif isinstance(step, PlanMedia):
+            if not any(item.get("id") == step.id for item in manifest.get(step.kind, [])):
+                unavailable = "Media unavailable"
+        elif not step.question.strip():
+            raise HTTPException(422, "Enter a question")
+        if unavailable:
+            # A library change may orphan existing steps. Retain at most the saved count.
+            if dict(step) not in saved["items"]:
+                raise HTTPException(422, unavailable)
+            saved["items"].remove(dict(step))
+    items = [dict(step) for step in body.items]
+    if not db.save_plan(profile, level_id, items, body.base_revision):
+        raise HTTPException(409, "Plan changed on another device")
+    return {"items": items, "revision": body.base_revision + 1, "editable": True}
+
+
+class WordBody(BaseModel):
+    term: str = Field(min_length=1, max_length=160)
+    meaning: str = Field(default="", max_length=1000)
+
+
+class WordEditBody(WordBody):
+    base_revision: int = Field(ge=1, lt=2**53)
+
+
+@app.get("/api/vocabulary")
+def vocabulary(request: Request):
+    return JSONResponse({"items": db.list_vocabulary(get_profile_id(request))},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/vocabulary")
+def add_word(body: WordBody, request: Request):
+    if not body.term.strip():
+        raise HTTPException(422, "Enter a word or phrase")
+    return db.save_word(get_profile_id(request), body.term.strip(), body.meaning.strip())
+
+
+@app.put("/api/vocabulary/{word_id}")
+def edit_word(word_id: str, body: WordEditBody, request: Request):
+    if not body.term.strip():
+        raise HTTPException(422, "Enter a word or phrase")
+    word = db.save_word(get_profile_id(request), body.term.strip(), body.meaning.strip(),
+                        word_id=word_id, base_revision=body.base_revision)
+    if word is None:
+        raise HTTPException(409, "Entry changed or deleted")
+    return word
+
+
+@app.delete("/api/vocabulary/{word_id}")
+def delete_word(word_id: str, request: Request, base_revision: int = Query(ge=1, lt=2**53)):
+    if not db.delete_word(get_profile_id(request), word_id, base_revision):
+        raise HTTPException(409, "Entry changed or deleted")
+    return {"ok": True}
+
+
+class BookSearchBody(BaseModel):
+    query: str = Field(min_length=1, max_length=160)
+    start: int = Field(ge=1)
+    epoch: int
+
+
+@app.post("/api/levels/{level_id}/books/{book}/search")
+def search_book(level_id: str, book: str, body: BookSearchBody, request: Request):
+    """Scan a small batch using the same permissions and line order as text selection."""
+    needle = " ".join(body.query.split()).casefold()
+    if not needle:
+        raise HTTPException(422, "Enter search text")
+    with _index_lock:
+        if body.epoch != _index_state["epoch"]:
+            raise HTTPException(409, "Library changed")
+        path = _book_page_path(level_id, book, request)
+        total = _load_manifest(level_id)["books"][book].get("pages") or 0
+    hits = []
+    restricted = False
+    text_pages = 0
+    stop = min(total + 1, body.start + 8)
+    for page in range(body.start, stop):
+        try:
+            text = pdf_renderer.search_text(path, page)
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise HTTPException(409, "Book unavailable. Refresh the library.") from exc
+        if text is None:
+            restricted = True
+            break
+        if text:
+            text_pages += 1
+        pos = text.casefold().find(needle)
+        if pos >= 0:
+            left, right = max(0, pos - 45), pos + len(needle) + 60
+            snippet = ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
+            hits.append({"page": page, "snippet": snippet})
+    with _index_lock:
+        if body.epoch != _index_state["epoch"]:
+            raise HTTPException(409, "Library changed")
+        if book == "tg" and get_teacher_lock() and not is_local_client(request):
+            raise HTTPException(403, "Teacher Lock is enabled")
+    return JSONResponse({
+        "hits": hits, "next": stop if not restricted and stop <= total else None,
+        "restricted": restricted, "text_pages": text_pages,
+    }, headers={"Cache-Control": "no-store"})
+
+
+class Curtain(BaseModel):
+    x: float = Field(ge=0, lt=1)
+    y: float = Field(ge=0, lt=1)
+    w: float = Field(gt=0, le=1)
+    h: float = Field(gt=0, le=1)
+    open: bool = False
+
+
+class CurtainsBody(BaseModel):
+    items: list[Curtain]
+    base_revision: int = Field(ge=0, lt=2**53)
+
+
+def _curtain_access(level_id, book, page, request):
+    locked = get_teacher_lock() and not is_local_client(request)
+    if locked and (book == "tg" or request.method == "PUT"):
+        raise HTTPException(403, "Teacher Lock is enabled")
+    if book not in BOOK_KEYS:
+        raise HTTPException(400, "unknown book")
+    info = (_load_manifest(level_id).get("books") or {}).get(book) or {}
+    if not 1 <= page <= (info.get("pages") or 0):
+        raise HTTPException(404, "page not available")
+    return not locked
+
+
+@app.get("/api/curtains/{level_id}/{book}/{page}")
+def get_curtains(level_id: str, book: str, page: int, request: Request):
+    editable = _curtain_access(level_id, book, page, request)
+    return {**db.get_curtains(level_id, book, page, get_profile_id(request)), "editable": editable}
+
+
+@app.put("/api/curtains/{level_id}/{book}/{page}")
+def put_curtains(level_id: str, book: str, page: int, body: CurtainsBody, request: Request):
+    _curtain_access(level_id, book, page, request)
+    if len(body.items) > 64 or any(c.x + c.w > 1 or c.y + c.h > 1 for c in body.items):
+        raise HTTPException(422, "Invalid curtain count or bounds")
+    items = [dict(c) for c in body.items]
+    if not db.save_curtains(level_id, book, page, get_profile_id(request), items, body.base_revision):
+        raise HTTPException(409, "Curtains changed on another device")
+    return {"items": items, "revision": body.base_revision + 1, "editable": True}
 
 
 @app.get("/api/annotations/{level_id}/{book}/{page}")
@@ -1036,6 +1311,43 @@ def setup_status(request: Request) -> dict:
         # Gate 14B: LAN Classroom teacher lock.
         "teacher_lock": get_teacher_lock(),
     }
+
+
+@app.get("/api/setup/diagnostics")
+def database_diagnostics(request: Request) -> JSONResponse:
+    if not is_local_client(request):
+        raise HTTPException(403, "Database checks are available on the host only.")
+    try:
+        db.check_database()
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(500, "Database check failed.") from exc
+    return JSONResponse({
+        "database": "ok",
+        "cache": pdf_renderer.cache_info(),
+        "encoder": "Pillow" if pdf_renderer.Image is not None else "MuPDF",
+    }, headers={"Cache-Control": "no-store"})
+
+
+_backup_lock = threading.Lock()
+
+
+@app.post("/api/setup/backup")
+def create_database_backup(request: Request) -> dict:
+    if not is_local_client(request) or request.headers.get("X-EF-Backup") != "create":
+        raise HTTPException(403, "Start a backup from Library Setup on the host.")
+    if not _backup_lock.acquire(blocking=False):
+        raise HTTPException(409, "A database backup is already running.")
+    try:
+        directory = DATA_DIR.resolve() / "backups"
+        root = _source_root()
+        if directory.resolve() != directory or (root and directory.is_relative_to(root)):
+            raise HTTPException(409, "Choose a data directory outside the library.")
+        snapshot = db.backup_database(directory)
+        return {"filename": snapshot.name}
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(500, "Could not create a verified database backup.") from exc
+    finally:
+        _backup_lock.release()
 
 
 class AdminUnlockBody(BaseModel):

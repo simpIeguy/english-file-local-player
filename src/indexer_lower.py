@@ -638,9 +638,16 @@ def _enrich_audio_from_cpt(level_dir, book, entries, toc_map):
 
 
 def _enrich_video_from_cpt(level_dir, video_entries):
-    """Populate ``transcript`` for lower-level videos from CPT Extras ``.vtt`` files."""
+    """Fill ``sub_vtt_rel_path``/``transcript`` from CPT Extras video ``.vtt``.
+
+    Adjacent ``Video/*.vtt`` tracks (all levels) are preferred and already set
+    by :func:`indexer.index_video`, so CPT data only fills the remaining 01..04
+    entries.
+    """
     if not video_entries:
         return
+    idx = _idx()
+    root = os.path.dirname(os.path.abspath(level_dir))
     vtt_paths = {}
     video_sub_map = {}
     for book in ("sb", "wb"):
@@ -650,12 +657,19 @@ def _enrich_video_from_cpt(level_dir, video_entries):
     if not vtt_paths:
         return
     for entry in video_entries:
-        if (entry.get("transcript") or "").strip():
+        if entry.get("sub_vtt_rel_path"):
             continue
         stem = entry["id"].casefold()
         vtt_path = vtt_paths.get(stem) or vtt_paths.get(video_sub_map.get(stem, ""))
-        if vtt_path:
-            text = _parse_vtt_transcript(vtt_path)
+        if not vtt_path or not idx.is_webvtt_source(vtt_path, root):
+            continue
+        entry["sub_vtt_rel_path"] = idx.rel_path(vtt_path, root)
+        if not (entry.get("transcript") or "").strip():
+            try:
+                text = _parse_vtt_transcript(vtt_path)
+            except (OSError, UnicodeError):
+                entry["sub_vtt_rel_path"] = None
+                continue
             if text:
                 entry["transcript"] = text
 
@@ -736,6 +750,7 @@ def index_video_lower(level_dir):
     for entry in entries:
         if entry["unit_id"] is None:
             classify_pe_video(entry)
+    idx.enrich_video_from_vtt(level_dir, entries)
     entries.sort(key=lambda e: (idx.unit_sort_key(e["unit_id"]), e["label"], e["id"]))
     without = [e for e in entries if e["unit_id"] is None]
     return entries, disk, records, pairs, without

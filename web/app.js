@@ -1,5 +1,14 @@
 "use strict";
 
+import { createCurtains } from "./curtains.js";
+import { createLessonPointer } from "./lesson_pointer.js";
+import { createLessonTimer } from "./lesson_timer.js";
+import { createVideoPractice } from "./video_practice.js";
+import { createLevelSearch } from "./level_search.js";
+import { createVocabulary } from "./vocabulary.js";
+import { createLessonPlan } from "./lesson_plan.js";
+import { createLiveLesson } from "./live_lesson.js";
+
 /* English File local player — Gate 4B front-end.
  *
  * Fixes the 8 reported UI bugs, adds the Text-box tool (T), Split-View and a
@@ -52,6 +61,8 @@ const el = {
   zoomFit: $("zoom-fit"),
   zoomWidth: $("zoom-width"),
   drawToggle: $("draw-toggle"),
+  presentToggle: $("present-toggle"),
+  presentAudio: $("present-audio"),
   drawToolbar: $("draw-toolbar"),
   splitToggle: $("split-toggle"),
   setupBtn: $("setup-btn"),
@@ -75,6 +86,10 @@ const el = {
   setupProgress: $("setup-progress"),
   setupBarFill: $("setup-bar-fill"),
   setupStatus: $("setup-status"),
+  setupDb: $("setup-db"),
+  setupDbCheck: $("setup-db-check"),
+  setupDbBackup: $("setup-db-backup"),
+  setupDbStatus: $("setup-db-status"),
   fsBtn: $("fs-btn"),
   toolModes: $("tool-modes"),
   toolColors: $("tool-colors"),
@@ -205,8 +220,7 @@ const state = {
 const PROFILE_STORE_KEY = "ef_profile_v1";
 const LAN_PICKED_KEY = "ef_lan_profile_picked";
 
-/* Gate 14B: pages visited through a [↪ p.XX] jump pin.  The floating
- * "↩ Back to p.XX" button pops the most recent entry. */
+/* Temporary reading history for pins, distant typed jumps, Find and Plan. */
 window._navHistory = window._navHistory || [];
 
 /* Display names for the bookmark cards ("Upper-Int · SB · 7A · p.70"). */
@@ -226,6 +240,14 @@ let audioById = new Map();
 let videoById = new Map();
 let bookPages = {};
 let annos = [];
+let curtainLayers = [];
+let lessonMode = null;
+let lessonPointer = null;
+let lessonTimer = null;
+let levelSearch;
+let vocabulary;
+let lessonPlan;
+let liveLesson;
 let textLayers = [];
 let activeAnno = null;
 const draftPrompts = new Map();
@@ -234,6 +256,7 @@ let aspect = 0;
 let splitAspect = 0;
 let pendingPin = null;      // { media_type, media_id, label }
 let selectingPdfText = false;
+let presentation = null;
 let hasTrack = false;
 let audioBarOpen = false;
 let audioMinimized = false;
@@ -247,6 +270,9 @@ let libraryEpoch = 1;
 let currentVideo = null;
 let videoSubsOn = false;
 let videoTranscriptOn = false;
+let videoTrack = null;
+let videoPractice = null;
+let videoSubsSwap = null;
 let activeAudioId = null;
 let lastSplitBookKey = null;
 
@@ -319,7 +345,7 @@ function setAudioBar(open) {
   if (!audioBarOpen) setAudioMinimized(false);
   // Gate 14-UX: the player now lives at the bottom of the side panel, so a
   // visible bar always implies an expanded panel.
-  if (audioBarOpen) setSidebarCollapsed(false);
+  if (audioBarOpen && !presentation) setSidebarCollapsed(false);
 }
 
 function setSidebarCollapsed(collapsed) {
@@ -359,9 +385,9 @@ function saveLocal() {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
       levelId: state.levelId, book: state.book, page: state.page, view: state.view,
-      zoomMode: state.zoomMode, zoomPct: state.zoomPct, tool: state.tool,
+      zoomMode: state.zoomMode, zoomPct: state.zoomPct, tool: presentation?.tool ?? state.tool,
       color: state.color, size: state.size, sidebarCollapsed: state.sidebarCollapsed,
-      sidebarW: state.sidebarW, drawVisible: state.drawVisible,
+      sidebarW: state.sidebarW, drawVisible: presentation?.drawVisible ?? state.drawVisible,
       splitZoomMode: state.splitZoomMode, splitZoomPct: state.splitZoomPct,
       splitRatio: state.splitRatio,
     }));
@@ -435,12 +461,16 @@ async function loadLevels() {
 }
 
 async function loadLevel(levelId) {
+  liveLesson?.close();
+  levelSearch?.close();
+  lessonPlan?.close();
   // Gate 7: a slow earlier request must never clobber a newer level.
   const seq = ++levelLoadSeq;
   const res = await apiFetch(`/api/levels/${encodeURIComponent(levelId)}`);
   if (!res.ok) { status(`Could not load level ${levelId} (HTTP ${res.status}).`); return; }
   const data = await res.json();
   if (seq !== levelLoadSeq) return;
+  clearNavHistory();
   cancelPin();
   if (manifest && manifest.level_id !== data.level_id) {
     el.abAudio.pause();
@@ -772,7 +802,7 @@ function syncUnitForCurrentPage() {
     lastBankPageKey = bankKey;
     renderSidebar();
   }
-  if (changed && state.splitActive && state.splitAuto) splitGotoUnit(detected);
+  if (changed && state.splitActive && state.splitAuto && !presentation) splitGotoUnit(detected);
 }
 
 function pageCount(book) {
@@ -811,7 +841,7 @@ function syncViewButtons() {
 
 function syncToolButtons() {
   for (const btn of el.toolModes.querySelectorAll("button")) {
-    btn.classList.toggle("active", btn.dataset.tool === state.tool);
+    btn.classList.toggle("active", !lessonMode && btn.dataset.tool === state.tool);
   }
   for (const btn of el.toolColors.querySelectorAll("button")) {
     btn.classList.toggle("active", btn.dataset.color === state.color);
@@ -882,12 +912,14 @@ async function savePageNow(keepalive = false) {
 }
 
 function gotoPage(n, fromInput) {
+  uncoverReader();
   const total = pageCount();
   const target = clamp(Math.round(Number(n) || 1), 1, total);
   if (target === state.page && !fromInput) { updatePager(); syncUnitForCurrentPage(); return; }
+  const direction = target < state.page ? -1 : 1;
   state.page = target;
   bookPages[state.book] = target;
-  renderPages();
+  renderPages(direction);
   syncUnitForCurrentPage();
   schedulePageSave();
   saveLocal();
@@ -905,19 +937,20 @@ function gotoPageTyped(raw) {
   const typed = Math.round(Number(raw) || 1);
   const target = clamp(bookToPdfPage(typed), 1, total);
   if (Math.abs(target - state.page) > MANUAL_BACK_THRESHOLD) {
-    window._navHistory.push({ page: state.page, book: state.book, levelId: state.levelId });
+    rememberReadingPosition();
     updateBackButton();
   }
   gotoPage(target, true);
 }
 
-function setBook(book) {
+function setBook(book, exactPage = null) {
   if (!manifest || !manifest.books || !manifest.books[book]) return;
+  uncoverReader();
   if (book === state.book) return;
   // Gate 14-UX: remember the unit the reader is on, then land on that same
   // unit's first page in the new book (6A in the SB -> 6A in the WB/TG).
   const unitId = activeUnit();
-  const jumpTo = unitId ? unitStartInBook(unitId, book) : null;
+  const jumpTo = exactPage ?? (unitId ? unitStartInBook(unitId, book) : null);
   finishAllTextEditing();
   bookPages[state.book] = state.page;
   savePageNow();
@@ -928,14 +961,14 @@ function setBook(book) {
     state.page = clamp(bookPages[book] || 1, 1, pageCount());
   }
   bookPages[book] = state.page;
-  clearNavHistory();
+  if (exactPage === null) clearNavHistory();
   syncBookButtons();
   updateCalibrateBtn();
   renderPages();
   syncUnitForCurrentPage();
   renderSidebar();
   schedulePageSave();
-  status(jumpTo != null
+  if (exactPage === null) status(jumpTo != null
     ? `${book.toUpperCase()} · unit ${unitId} starts on page ${state.page}.`
     : `${book.toUpperCase()} · page ${state.page}.`);
   saveLocal();
@@ -1045,9 +1078,41 @@ function renderDraftBanner() {
   el.draftBanner.classList.remove("is-conflict");
 }
 
-function renderPages() {
+let previewTimer;
+let pendingPreview;
+
+function pageImageUrl(page, scale) {
+  return `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${scale}&v=${libraryEpoch}&r=2`;
+}
+
+function queueAdjacentPage(direction) {
+  clearTimeout(previewTimer);
+  if (state.book === "tg" || !state.setupInfo?.is_local_client) return;
+  const page = state.page + direction * state.view;
+  if (page < 1 || page > pageCount()) return;
+  const images = Array.from(el.pages.querySelectorAll(".page-img"));
+  if (!images.every(img => img.complete && img.naturalWidth)) return;
+  const url = pageImageUrl(page, images[0].dataset.scale);
+  previewTimer = setTimeout(() => {
+    if (document.hidden || state.splitActive || navigator.connection?.saveData) return;
+    const preview = new Image();
+    preview.fetchPriority = "low";
+    preview.onload = preview.onerror = () => {
+      if (pendingPreview === preview) pendingPreview = null;
+    };
+    pendingPreview = preview;
+    preview.src = url;
+  }, 400);
+}
+
+function renderPages(direction = 1) {
+  liveLesson?.pageChanged();
+  clearTimeout(previewTimer);
+  clearTimeout(downscaleTimer);
   clearBookText(el.pages);
   for (const a of annos) a.destroy();
+  for (const layer of curtainLayers) layer.destroy();
+  curtainLayers = [];
   annos = [];
   for (const t of textLayers) t.destroy();
   textLayers = [];
@@ -1062,7 +1127,6 @@ function renderPages() {
   if (!manifest) return;
 
   const total = pageCount();
-  const baseScale = BASE_SCALE[state.view] || 2.0;
   const count = state.view;
   let shown = 0;
 
@@ -1079,13 +1143,13 @@ function renderPages() {
     img.className = "page-img";
     img.alt = `${state.book.toUpperCase()} page ${page}`;
     img.draggable = false;
-    img.dataset.scale = String(baseScale);
     on(img, "load", () => {
+      if (!el.pages.contains(img)) return;
       if (!aspect && img.naturalHeight) { aspect = img.naturalWidth / img.naturalHeight; relayout(); }
+      queueAdjacentPage(direction);
     });
     on(img, "error", () => { status(`Failed to render ${state.book.toUpperCase()} page ${page}.`); });
     const pageUrl = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}`;
-    img.src = `${pageUrl}?scale=${baseScale}&v=${libraryEpoch}&r=2`;
     wrap.dataset.bookTextUrl = `${pageUrl}/text`;
     wrap.appendChild(img);
 
@@ -1120,6 +1184,9 @@ function renderPages() {
 
     anno.load().then(() => { if (annos.includes(anno)) refreshOffPageDraft(); });
     tlayer.load();
+    const curtains = createCurtains(wrap, { levelId: state.levelId, book: state.book, page, status });
+    curtains.setEditing(lessonMode === "curtains");
+    curtainLayers.push(curtains);
   }
 
   refreshPageScaleObservers();
@@ -1136,15 +1203,25 @@ function desiredScale(pct) {
   return pct > HI_RES_THRESHOLD ? HI_RES_SCALE : base;
 }
 
-function applyImageScale(pct) {
-  const want = desiredScale(pct);
+let downscaleTimer;
+
+function applyImageScale(want) {
+  let changed = false;
   for (const wrap of el.pages.children) {
     const img = wrap.querySelector(".page-img");
     if (!img) continue;
     if (String(img.dataset.scale) === String(want)) continue;
     const page = wrap.dataset.page;
     img.dataset.scale = String(want);
-    img.src = `/api/levels/${encodeURIComponent(state.levelId)}/books/${state.book}/page/${page}?scale=${want}&v=${libraryEpoch}&r=2`;
+    changed = true;
+    clearTimeout(previewTimer);
+    img.src = pageImageUrl(page, want);
+  }
+  if (changed && pendingPreview) {
+    // Let the browser share an in-flight image with the newly visible page.
+    const visible = Array.from(el.pages.querySelectorAll(".page-img"));
+    if (!visible.some(img => img.src === pendingPreview.src)) pendingPreview.removeAttribute("src");
+    pendingPreview = null;
   }
 }
 
@@ -1174,26 +1251,56 @@ function relayout() {
 
   const pct = Math.max(1, Math.round((target / Math.max(1, fitW)) * 100));
   state.effectivePct = pct;
-  el.zoomValue.textContent = pct + "%";
+  if (!zoomEntryActive) el.zoomValue.textContent = pct + "%";
   syncZoomButtons();
 
-  applyImageScale(pct);
-  if (state.splitActive) relayoutSplit();
+  // Keep the sharper raster during a quick zoom-out or page turn. New
+  // pages and zoom-ins always request the desired resolution immediately.
+  clearTimeout(downscaleTimer);
+  const scale = desiredScale(pct);
+  if (scale < HI_RES_SCALE && Number(wraps[0].querySelector(".page-img").dataset.scale) === HI_RES_SCALE) {
+    downscaleTimer = setTimeout(() => applyImageScale(scale), 200);
+  } else {
+    applyImageScale(scale);
+  }
+  if (state.splitActive && !presentation) relayoutSplit();
 }
 
 function setZoomMode(mode) {
   state.zoomMode = mode;
   if (mode === "fit") state.zoomPct = 100;
+  const { clientWidth, clientHeight } = el.viewer;
   relayout();
+  // Settle a scrollbar change before the reader can scroll or open Find.
+  if (clientWidth !== el.viewer.clientWidth || clientHeight !== el.viewer.clientHeight) relayout();
   saveLocal();
 }
 
 function nudgeZoom(delta) {
   const base = state.zoomMode === "fit" ? 100 : (state.effectivePct || state.zoomPct);
   state.zoomPct = clamp(Math.round(base + delta), MIN_ZOOM, MAX_ZOOM);
-  state.zoomMode = "custom";
-  relayout();
-  saveLocal();
+  setZoomMode("custom");
+}
+
+// Keep Fit/Width active if the displayed percentage was left unchanged.
+let zoomEntryActive = false;
+let zoomEntryOriginal = "";
+
+function finishZoomEntry(commit) {
+  if (!zoomEntryActive) return;
+  zoomEntryActive = false;
+  const raw = el.zoomValue.textContent.trim();
+  el.zoomValue.textContent = (state.effectivePct || 100) + "%";
+  if (!commit || raw === zoomEntryOriginal) return;
+  const match = /^(\d{1,3})\s*%?$/.exec(raw);
+  const pct = match ? Number(match[1]) : 0;
+  if (pct < MIN_ZOOM || pct > MAX_ZOOM) {
+    status(`Zoom must be between ${MIN_ZOOM}% and ${MAX_ZOOM}%.`);
+    return;
+  }
+  state.zoomPct = pct;
+  setZoomMode("custom");
+  status("");
 }
 
 /* ------------------------------------------------------------- interaction */
@@ -1213,7 +1320,39 @@ function syncToolCursor() {
   }
 }
 
+const lessonModes = ["curtains", "laser", "spotlight"];
+
+function setLessonMode(mode) {
+  if (lessonMode === mode) return;
+  lessonMode = mode;
+  const editing = mode === "curtains";
+  lessonPointer?.setMode(editing ? null : mode);
+  for (const layer of curtainLayers) layer.setEditing(editing);
+  for (const name of lessonModes) {
+    const button = $("lesson-" + name);
+    button.classList.toggle("active", mode === name);
+    button.setAttribute("aria-pressed", String(mode === name));
+  }
+  $("curtain-show").classList.toggle("hidden", !editing);
+  $("curtain-hide").classList.toggle("hidden", !editing);
+  syncToolButtons();
+}
+
+function toggleLessonTimer() {
+  const host = $("lesson-timer");
+  if (lessonTimer) {
+    lessonTimer.close();
+    lessonTimer = null;
+  } else {
+    lessonTimer = createLessonTimer(host);
+  }
+  host.classList.toggle("hidden", !lessonTimer);
+  $("lesson-timer-toggle").classList.toggle("active", !!lessonTimer);
+  $("lesson-timer-toggle").setAttribute("aria-pressed", String(!!lessonTimer));
+}
+
 function setTool(tool) {
+  setLessonMode(null);
   if (tool !== "cursor" && selectingPdfText) setPdfTextSelection(false);
   if (tool !== "cursor" && !state.drawVisible) setDrawVisible(true);
   state.tool = tool;
@@ -1304,7 +1443,7 @@ function jumpToPinPage(pin, event) {
   if (!match) return;
   const target = Number(match[1]);
   if (!Number.isFinite(target)) return;
-  const wantsSplit = !!(event && (event.ctrlKey || event.metaKey)) || state.splitActive;
+  const wantsSplit = !presentation && (event?.ctrlKey || event?.metaKey || state.splitActive);
   if (wantsSplit) {
     if (state.splitActive) {
       state.splitBook = state.book;
@@ -1325,10 +1464,40 @@ function jumpToPinPage(pin, event) {
   if (target <= state.page) {
     window._navHistory = [];
   } else {
-    window._navHistory.push({ page: state.page, book: state.book, levelId: state.levelId });
+    rememberReadingPosition();
   }
   updateBackButton();
   gotoPage(target);
+}
+
+function rememberReadingPosition() {
+  const { levelId, book, page, view, zoomMode, zoomPct } = state;
+  const v = el.viewer;
+  const history = window._navHistory;
+  history.push({
+    levelId, book, page, view, zoomMode, zoomPct,
+    x: v.scrollLeft / Math.max(1, v.scrollWidth - v.clientWidth),
+    y: v.scrollTop / Math.max(1, v.scrollHeight - v.clientHeight),
+    ratios: Array.from(el.pages.querySelectorAll(".page-img"), img =>
+      img.naturalHeight ? img.naturalWidth / img.naturalHeight : null),
+  });
+  if (history.length > 50) history.shift();
+}
+
+function uncoverReader() {
+  if (!presentation && !state.sidebarCollapsed && window.matchMedia("(max-width: 960px)").matches) {
+    setSidebarCollapsed(true);
+  }
+}
+
+function openStudyPage(book, page) {
+  if (!manifest?.books?.[book] || page < 1 || page > pageCount(book)) return;
+  if (book === state.book && page === state.page) return uncoverReader();
+  rememberReadingPosition();
+  if (book === state.book) gotoPage(page);
+  else setBook(book, page);
+  updateBackButton();
+  el.viewer.scrollTo(0, 0);
 }
 
 function updateBackButton() {
@@ -1340,11 +1509,11 @@ function updateBackButton() {
   const last = history[history.length - 1];
   // Gate 14H: the button must repeat the number printed in the corner of the
   // sheet (p.93), not the raw PDF page (95), so it matches the jump pin label.
-  // Cover pages have no printed number, so they keep their PDF number.
   const cover = isCoverPdfPage(last.page, last.book);
-  const printed = cover ? last.page : pdfToBookPage(last.page, last.book);
-  el.backBtn.textContent = `↩ Back to p.${printed}`;
-  el.backBtn.title = `Return to ${last.book.toUpperCase()} p.${printed} (PDF page ${last.page})`;
+  const label = cover ? "Cover" : `p.${pdfToBookPage(last.page, last.book)}`;
+  const book = last.book.toUpperCase();
+  el.backBtn.textContent = `↩ Back to ${last.book === state.book ? "" : book + " "}${label}`;
+  el.backBtn.title = `Return to ${book} ${label} (PDF page ${last.page})`;
   el.backBtn.classList.remove("hidden");
 }
 
@@ -1352,7 +1521,26 @@ function goBack() {
   const history = window._navHistory || [];
   if (!history.length) { updateBackButton(); return; }
   const last = history.pop();
-  gotoPage(last.page);
+  if (last.levelId !== state.levelId || !manifest?.books?.[last.book] ||
+      last.page > pageCount(last.book) || (last.book === "tg" && manifest.keys_hidden)) {
+    clearNavHistory();
+    return;
+  }
+  state.view = last.view;
+  state.zoomMode = last.zoomMode;
+  state.zoomPct = last.zoomPct;
+  syncViewButtons();
+  if (last.book !== state.book) setBook(last.book, last.page);
+  else gotoPage(last.page, true);
+  // Reserve the original page heights before the JPEGs arrive. A late load
+  // must never move the reader after another navigation or manual scroll.
+  el.pages.querySelectorAll(".page-img").forEach((img, i) => {
+    if (last.ratios[i]) img.style.aspectRatio = "auto " + last.ratios[i];
+  });
+  // Fit uses the inner viewport, which shrinks when the scrollbars reappear.
+  relayout();
+  const v = el.viewer;
+  v.scrollTo(last.x * (v.scrollWidth - v.clientWidth), last.y * (v.scrollHeight - v.clientHeight));
   updateBackButton();
 }
 
@@ -1375,6 +1563,7 @@ async function onPinDelete(pin) {
 }
 
 function startPinPlacement(mediaType, mediaId, label) {
+  setLessonMode(null);
   if (selectingPdfText) setPdfTextSelection(false);
   finishAllTextEditing();
   // FSM: entering pin mode resets any drawing/text tool and disables the svg
@@ -1449,17 +1638,15 @@ function setupMedia() {
     const tag = String(target.tagName || "").toUpperCase();
     if (tag !== "AUDIO" && tag !== "VIDEO") return;
     pauseOtherMedia(target);
-    // The bottom player is docked in the side panel: playing a track must show
-    // that panel instead of leaving the bar hidden inside a collapsed column.
-    if (el.abAudio && target === el.abAudio) {
-      setAudioBar(true);
-      setSidebarCollapsed(false);
-    }
+    // playAudio opens the panel when a track is chosen. A delayed play event
+    // from resuming in Present must not reopen it after the teacher exits.
   }, true);
 }
 
 function syncActiveAudioCards() {
   const playing = !!(el.abAudio && !el.abAudio.paused && hasTrack);
+  el.presentAudio.classList.toggle("hidden", !presentation || !hasTrack);
+  el.presentAudio.textContent = playing ? "Pause" : "Play";
   if (el.abMiniPlay) {
     el.abMiniPlay.textContent = playing ? "⏸" : "▶";
   }
@@ -1473,6 +1660,12 @@ function syncActiveAudioCards() {
       if (isThis) pill.textContent = playing ? "▶ Playing" : "❚❚ Paused";
     }
   }
+}
+
+function toggleActiveAudio() {
+  if (!hasTrack) return;
+  if (el.abAudio.paused) el.abAudio.play().catch(() => {});
+  else el.abAudio.pause();
 }
 
 function _fmtMMSS(sec) {
@@ -1557,37 +1750,96 @@ function playAudio(audio) {
 
 function updateSubtitlesButton() {
   if (!el.vmSubs) return;
-  const hasSubs = !!(currentVideo && currentVideo.sub_rel_path);
+  if (videoTrack) videoSubsOn = videoTrack.track.mode === "showing";
+  const hasSubs = !!(videoTrack || currentVideo?.sub_rel_path);
   el.vmSubs.classList.toggle("hidden", !hasSubs);
+  el.vmSubs.disabled = !!videoSubsSwap;
   el.vmSubs.textContent = videoSubsOn ? "Subtitles: ON" : "Subtitles: OFF";
   el.vmSubs.classList.toggle("active", !!videoSubsOn);
+  el.vmSubs.setAttribute("aria-pressed", String(videoSubsOn));
+}
+
+function setVideoPractice(enabled) {
+  const host = $("vm-practice");
+  videoPractice?.destroy();
+  videoPractice = null;
+  $("vm-practice-status").textContent = "";
+  host.classList.toggle("hidden", !enabled);
+  $("vm-practice-btn").setAttribute("aria-expanded", String(enabled));
+  $("vm-practice-btn").classList.toggle("active", enabled);
+  el.videoModal.classList.toggle("practicing", enabled);
+  if (videoTrack && videoTrack.track.mode !== "showing") {
+    videoTrack.track.mode = enabled ? "hidden" : "disabled";
+  }
+  if (enabled) {
+    videoPractice = createVideoPractice(host, el.vmVideo, videoTrack, $("vm-practice-status"));
+  }
+}
+
+function clearVideoSubtitles() {
+  setVideoPractice(false);
+  videoTrack?.remove();
+  videoTrack = null;
+  clearVideoSubtitleSwap();
+  $("vm-subs-status").textContent = "";
+}
+
+function clearVideoSubtitleSwap() {
+  videoSubsSwap?.abort();
+  videoSubsSwap = null;
+}
+
+function handleVideoTrackError(track) {
+  if (videoTrack !== track) return;
+  track.remove();
+  videoTrack = null;
+  videoSubsOn = false;
+  $("vm-subs-status").textContent = "Subtitle track could not load.";
+  updateSubtitlesButton();
 }
 
 function toggleVideoSubtitles() {
-  if (!currentVideo || !currentVideo.sub_rel_path || !el.vmVideo) return;
+  if (!currentVideo || !el.vmVideo || videoSubsSwap) return;
+  if (videoTrack?.readyState === HTMLTrackElement.ERROR) handleVideoTrackError(videoTrack);
+  if (videoTrack) {
+    videoTrack.track.mode = videoTrack.track.mode === "showing"
+      ? (videoPractice ? "hidden" : "disabled") : "showing";
+    updateSubtitlesButton();
+    return;
+  }
+  if (!currentVideo.sub_rel_path) return;
   const wasPlaying = !el.vmVideo.paused;
   const pos = Number.isFinite(el.vmVideo.currentTime) ? el.vmVideo.currentTime : 0;
-  videoSubsOn = !videoSubsOn;
-  const rel = videoSubsOn ? currentVideo.sub_rel_path : currentVideo.rel_path;
-  updateSubtitlesButton();
-  el.vmVideo.src = mediaUrl(rel);
-  el.vmVideo.playbackRate = state.videoRate || 1.0;
-  const resume = () => {
-    try {
-      if (pos > 0 && Number.isFinite(el.vmVideo.duration)) {
-        el.vmVideo.currentTime = Math.min(pos, el.vmVideo.duration);
-      } else if (pos > 0) {
-        el.vmVideo.currentTime = pos;
-      }
-    } catch (e) { /* ignore */ }
+  const loadVersion = (withSubs) => {
+    videoSubsSwap = new AbortController();
+    const options = { once: true, signal: videoSubsSwap.signal };
+    updateSubtitlesButton();
+    el.vmVideo.addEventListener("loadedmetadata", () => {
+      clearVideoSubtitleSwap();
+      videoSubsOn = withSubs;
+      updateSubtitlesButton();
+      try {
+        el.vmVideo.currentTime = Number.isFinite(el.vmVideo.duration)
+          ? Math.min(pos, el.vmVideo.duration) : pos;
+      } catch (e) { /* ignore */ }
+      if (wasPlaying) el.vmVideo.play().catch(() => {});
+    }, options);
+    el.vmVideo.addEventListener("error", () => {
+      clearVideoSubtitleSwap();
+      videoSubsOn = false;
+      $("vm-subs-status").textContent = withSubs ? "Video with subtitles could not load." : "Video could not load.";
+      if (withSubs) loadVersion(false);
+      else updateSubtitlesButton();
+    }, options);
+    el.vmVideo.src = mediaUrl(withSubs ? currentVideo.sub_rel_path : currentVideo.rel_path);
     el.vmVideo.playbackRate = state.videoRate || 1.0;
-    if (wasPlaying) el.vmVideo.play().catch(() => {});
   };
-  el.vmVideo.addEventListener("loadedmetadata", resume, { once: true });
+  $("vm-subs-status").textContent = "";
+  loadVersion(!videoSubsOn);
 }
 
 function updateVideoTranscriptUI() {
-  const hasTr = !!(currentVideo && currentVideo.transcript);
+  const hasTr = !!currentVideo?.transcript?.trim();
   if (el.vmTranscriptBtn) {
     el.vmTranscriptBtn.classList.toggle("hidden", !hasTr);
     el.vmTranscriptBtn.classList.toggle("active", hasTr && videoTranscriptOn);
@@ -1606,20 +1858,31 @@ function updateVideoTranscriptUI() {
 }
 
 function toggleVideoTranscript() {
-  if (!currentVideo || !currentVideo.transcript) return;
+  if (!currentVideo?.transcript?.trim()) return;
   videoTranscriptOn = !videoTranscriptOn;
   updateVideoTranscriptUI();
 }
 
-function openVideo(video) {
+function openVideo(video, showTranscript = false) {
+  clearVideoSubtitles();
   currentVideo = video;
   videoSubsOn = false;
-  videoTranscriptOn = false;
+  videoTranscriptOn = showTranscript && !!video.transcript?.trim();
   el.vmTitle.textContent = video.label || video.id;
-  updateSubtitlesButton();
   if (el.vmTranscript) el.vmTranscript.innerHTML = "";
   updateVideoTranscriptUI();
   el.vmVideo.src = mediaUrl(video.rel_path);
+  if (video.sub_vtt_rel_path) {
+    const track = document.createElement("track");
+    track.kind = "subtitles";
+    track.srclang = "en";
+    track.label = "English";
+    track.src = mediaUrl(video.sub_vtt_rel_path);
+    track.addEventListener("error", () => handleVideoTrackError(track), { once: true });
+    videoTrack = track;
+    el.vmVideo.appendChild(track);
+  }
+  updateSubtitlesButton();
   el.vmVideo.playbackRate = state.videoRate || 1.0;
   el.videoModal.classList.remove("hidden");
   el.vmVideo.play().catch(() => {});
@@ -1630,6 +1893,7 @@ function closeVideo() {
   // `pause()` (or the global pauseOtherMedia interceptor) must never be able to
   // keep the dialog on screen.
   el.videoModal.classList.add("hidden");
+  clearVideoSubtitles();
   currentVideo = null;
   videoSubsOn = false;
   videoTranscriptOn = false;
@@ -1877,7 +2141,8 @@ function renderVideoPanel() {
     const open = document.createElement("button");
     open.className = "mini";
     open.textContent = "Open";
-    on(open, "click", (e) => { e.stopPropagation(); openVideo(v); });
+    const play = () => openVideo(v, card.querySelector("details")?.open === true);
+    on(open, "click", (e) => { e.stopPropagation(); play(); });
     btns.appendChild(open);
 
     const pin = document.createElement("button");
@@ -1889,8 +2154,8 @@ function renderVideoPanel() {
 
     row.appendChild(btns);
     card.appendChild(row);
-    on(card, "click", () => openVideo(v));
-    if (v.transcript) {
+    on(card, "click", play);
+    if (v.transcript?.trim()) {
       const details = document.createElement("details");
       const summary = document.createElement("summary");
       summary.textContent = "Transcript";
@@ -1903,6 +2168,11 @@ function renderVideoPanel() {
       });
       details.appendChild(body);
       card.appendChild(details);
+    } else {
+      const empty = document.createElement("p");
+      empty.className = "text-body muted video-transcript-status";
+      empty.textContent = "No transcript available for this video.";
+      card.appendChild(empty);
     }
     el.tabVideo.appendChild(card);
   }
@@ -2577,6 +2847,39 @@ async function toggleTeacherLock() {
   }
 }
 
+async function runDatabaseAction(event) {
+  if (el.setupDbCheck.disabled) return;
+  const backup = event.currentTarget === el.setupDbBackup;
+  const status = el.setupDbStatus;
+  el.setupDbCheck.disabled = el.setupDbBackup.disabled = true;
+  delete status.dataset.tone;
+  status.textContent = backup ? "Creating backup…" : "Checking database…";
+  try {
+    const response = backup
+      ? await apiFetch("/api/setup/backup", { method: "POST", headers: { "X-EF-Backup": "create" } })
+      : await apiFetch("/api/setup/diagnostics");
+    const data = await response.json();
+    if (!response.ok) {
+      status.dataset.tone = "error";
+      status.textContent = data.detail || `Request failed (HTTP ${response.status}).`;
+    } else if (backup) {
+      status.textContent = `Backup saved in the server’s data folder.\nbackups/${data.filename}`;
+    } else {
+      const { cache, encoder } = data;
+      const used = (cache.bytes / 1048576).toFixed(1);
+      status.textContent = `Database check passed. JPEG encoder: ${encoder}.\n` +
+        `Cache: ${cache.size} / ${cache.max} pages · ${used} / ${cache.max_bytes / 1048576} MiB`;
+    }
+  } catch {
+    status.dataset.tone = "error";
+    status.textContent = backup
+      ? "Could not confirm the backup. Check the server’s backups folder before retrying."
+      : "Could not check the database. Check the server connection.";
+  } finally {
+    el.setupDbCheck.disabled = el.setupDbBackup.disabled = false;
+  }
+}
+
 function closeSetup() {
   el.setupModal.classList.add("hidden");
   if (setupPollTimer && !(state.setupInfo && state.setupInfo.indexing)) {
@@ -3217,6 +3520,7 @@ async function switchProfile(profileId, name) {
   if (target === state.profileId) { closeProfiles(); return; }
   flushPendingSaves();
   clearNavHistory();
+  liveLesson?.close();
   state.profileId = target;
   state.profileName = name || target;
   setApiProfile(target);
@@ -3257,11 +3561,15 @@ function syncTeacherLockVisibility(st) {
 
 function applySetupVisibility() {
   const st = state.setupInfo;
+  liveLesson?.configure(st);
   const isAdmin = !!(st && (st.is_admin === true || st.is_local_client !== false));
   const guiSupported = st ? (st.browse_gui_supported !== false && st.is_local_client !== false) : true;
   if (el.setupBtn) el.setupBtn.classList.toggle("hidden", !isAdmin);
   if (el.setupBrowse) el.setupBrowse.classList.toggle("hidden", !guiSupported);
   if (el.setupBrowseServer) el.setupBrowseServer.classList.toggle("hidden", guiSupported);
+  // Database diagnostics/backup are for the local client only.
+  if (el.setupDb) el.setupDb.classList.toggle("hidden", !(st && st.is_local_client === true));
+  $("plan-btn").classList.toggle("hidden", st?.is_local_client !== true);
   syncTeacherLockVisibility(st);
   syncAppMeta(st);
 }
@@ -3270,6 +3578,8 @@ function applySetupVisibility() {
  * hide the Keys & TG tab and the TG book buttons. */
 function applyTeacherLockUI() {
   const hidden = !!(manifest && manifest.keys_hidden);
+  if (hidden && lessonMode === "curtains") setLessonMode(null);
+  $("lesson-curtains").classList.toggle("hidden", hidden);
   const units = (manifest && manifest.units) || [];
   const hasKeys = units.some((u) => u.sb_answer_key || u.wb_answer_key);
   const remote = !!(state.setupInfo && state.setupInfo.is_local_client === false);
@@ -3300,17 +3610,58 @@ function applyTeacherLockUI() {
 }
 
 /* -------------------------------------------------------------- fullscreen */
-function toggleFullscreen() {
-  if (!document.fullscreenElement) {
-    const p = document.documentElement.requestFullscreen();
-    if (p && p.catch) p.catch(() => {});
-  } else {
-    document.exitFullscreen().catch(() => {});
+async function toggleFullscreen() {
+  const exiting = !!document.fullscreenElement;
+  if (!exiting && typeof document.documentElement.requestFullscreen !== "function") {
+    status("Fullscreen is not supported in this browser.");
+    return;
   }
+  try {
+    if (exiting) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    status(exiting ? "Could not leave fullscreen." : "Fullscreen was blocked. Check browser permissions.");
+  }
+}
+
+function togglePresentation() {
+  if (!manifest || document.querySelector(".modal:not(.hidden)")) return;
+  finishAllTextEditing();
+  if (presentation) {
+    const previous = presentation;
+    presentation = null;
+    document.body.classList.remove("presenting");
+    state.drawVisible = previous.drawVisible;
+    setTool(previous.tool);
+    if (previous.selectingText) setPdfTextSelection(true);
+    if (state.splitActive && state.splitAuto && previous.unit !== el.unitSelect.value) {
+      splitGotoUnit(el.unitSelect.value);
+    }
+  } else {
+    if (isPinning()) cancelPin();
+    presentation = {
+      tool: state.tool, drawVisible: state.drawVisible,
+      selectingText: selectingPdfText, unit: el.unitSelect.value,
+    };
+    if (selectingPdfText) setPdfTextSelection(false);
+    document.body.classList.add("presenting");
+    state.drawVisible = false;
+    setTool("cursor");
+  }
+  el.presentToggle.setAttribute("aria-pressed", String(!!presentation));
+  syncCompactBar();
+  el.presentToggle.textContent = presentation ? "Exit" : "Present";
+  el.presentToggle.title = presentation ? "Exit presentation (F8 or Esc)" : "Present this book (F8)";
+  applyDrawVisibility();
+  syncActiveAudioCards();
+  if (presentation) document.activeElement?.blur();
+  else el.presentToggle.focus({ preventScroll: true });
+  scheduleRelayout();
 }
 
 /* -------------------------------------------------------------- draw panel */
 function setDrawVisible(visible) {
+  if (!visible) setLessonMode(null);
   state.drawVisible = !!visible;
   if (!visible && state.tool !== "cursor") setTool("cursor");
   applyDrawVisibility();
@@ -3325,8 +3676,92 @@ function applyDrawVisibility() {
 }
 
 /* -------------------------------------------------------------- wire events */
+const compactScreen = window.matchMedia("(max-width: 1259px)");
+const narrowScreen = window.matchMedia("(max-width: 960px)");
+const extraPanel = $("topbar-extra");
+const moreButton = $("topbar-more");
+// Keep the original controls, event handlers and per-book state across layouts.
+const extraControls = ["level-select", "unit-select", "calibrate-btn", "view-toggle",
+  "zoom-capsule", "mode-capsule", "live-btn", "profile-btn", "help-btn", "setup-btn", "fs-btn"]
+  .map(id => {
+    const node = $(id);
+    const anchor = document.createComment(id);
+    node.before(anchor);
+    return { node, anchor };
+  });
+
+function setExtraOpen(open) {
+  moreButton.setAttribute("aria-expanded", String(open));
+  extraPanel.classList.toggle("hidden", !open);
+  if (open) extraPanel.scrollTop = 0;
+}
+
+function syncCompactBar() {
+  const compact = compactScreen.matches && !presentation;
+  setExtraOpen(false);
+  for (const { node, anchor } of extraControls) {
+    if (compact && (node !== $("zoom-capsule") || narrowScreen.matches)) extraPanel.append(node);
+    else if (node.parentNode === extraPanel) anchor.after(node);
+  }
+  $("topbar").scrollLeft = 0;
+}
+
 function wireEvents() {
+  syncCompactBar();
+  compactScreen.addEventListener("change", syncCompactBar);
+  narrowScreen.addEventListener("change", syncCompactBar);
+  on(moreButton, "click", () => setExtraOpen(extraPanel.classList.contains("hidden")));
+  function dismissExtra(e) {
+    if (!extraPanel.classList.contains("hidden") && !extraPanel.contains(e.target) &&
+        !moreButton.contains(e.target)) setExtraOpen(false);
+  }
+  on(document, "pointerdown", dismissExtra, true);
+  on(document, "focusin", dismissExtra);
+  on(extraPanel, "click", e => {
+    const button = e.target.closest("button");
+    if (button && !button.closest("#zoom-capsule, #view-toggle")) setExtraOpen(false);
+  });
+  on(extraPanel, "change", e => {
+    if (e.target.tagName === "SELECT") setExtraOpen(false);
+  });
   setupMedia();
+  liveLesson = createLiveLesson($("live-btn"), $("live-modal"), () =>
+    manifest && manifest.level_id === state.levelId
+      ? { level_id: state.levelId, book: state.book, page: state.page, epoch: libraryEpoch }
+      : null, status);
+  vocabulary = createVocabulary($("vocabulary-modal"), status);
+  on($("vocabulary-btn"), "click", () => vocabulary.open(window.getSelection()?.toString()));
+  const studyActions = {
+    status,
+    printedPage: pdfToBookPage,
+    onPage: openStudyPage,
+    onMedia(kind, id) {
+      if (kind === "audio" && audioById.has(id)) playAudio(audioById.get(id));
+      if (kind === "video" && videoById.has(id)) openVideo(videoById.get(id), true);
+    },
+  };
+  levelSearch = createLevelSearch($("level-search"), studyActions);
+  lessonPlan = createLessonPlan($("plan-modal"), studyActions);
+  on($("plan-btn"), "click", () => lessonPlan.open(manifest, state.book, state.page));
+  on($("level-search-btn"), "click", () => {
+    if (manifest) levelSearch.open(manifest, libraryEpoch);
+    else status("Open a level to search.");
+  });
+  on($("vm-practice-btn"), "click", () => setVideoPractice(!videoPractice));
+  lessonPointer = createLessonPointer(el.viewer);
+  for (const mode of lessonModes) {
+    on($("lesson-" + mode), "click", () => {
+      const next = lessonMode === mode ? null : mode;
+      if (isPinning()) cancelPin();
+      if (selectingPdfText) setPdfTextSelection(false);
+      finishAllTextEditing();
+      setTool("cursor");
+      setLessonMode(next);
+    });
+  }
+  on($("curtain-show"), "click", () => curtainLayers.forEach(layer => layer.revealAll(true)));
+  on($("curtain-hide"), "click", () => curtainLayers.forEach(layer => layer.revealAll(false)));
+  on($("lesson-timer-toggle"), "click", toggleLessonTimer);
 
   on(el.levelSelect, "change", async () => {
     el.levelSelect.blur();
@@ -3368,6 +3803,34 @@ function wireEvents() {
   on(el.zoomFit, "click", () => setZoomMode("fit"));
   on(el.zoomWidth, "click", () => setZoomMode("width"));
 
+  // Older engines do not support contenteditable="plaintext-only"; fall back to
+  // the generic editable mode (paste is sanitised below either way).
+  if (!el.zoomValue.isContentEditable) el.zoomValue.setAttribute("contenteditable", "true");
+  on(el.zoomValue, "focus", () => {
+    zoomEntryActive = true;
+    zoomEntryOriginal = el.zoomValue.textContent;
+    window.getSelection()?.selectAllChildren(el.zoomValue);
+  });
+  on(el.zoomValue, "click", () => {
+    // Chrome moves the caret during the click after the focus handler ran; a
+    // collapsed caret on this tiny field means "replace the whole draft".
+    if (!zoomEntryActive) return;
+    const sel = window.getSelection();
+    if (sel && sel.isCollapsed) selectZoomEntry();
+  });
+  on(el.zoomValue, "blur", () => finishZoomEntry(true));
+  on(el.zoomValue, "keydown", (e) => {
+    e.stopPropagation();
+    if (e.isComposing || !["Enter", "Escape"].includes(e.key)) return;
+    e.preventDefault();
+    finishZoomEntry(e.key === "Enter");
+    el.zoomValue.blur();
+  });
+  on(el.zoomValue, "paste", (e) => {
+    e.preventDefault();
+    el.zoomValue.textContent = e.clipboardData.getData("text/plain").trim();
+  });
+
   on(el.viewer, "pointerdown", () => {
     const active = document.activeElement;
     if (active && active !== document.body && !active.closest("textarea, input")) {
@@ -3381,6 +3844,8 @@ function wireEvents() {
   }, { passive: false });
 
   on(el.drawToggle, "click", () => setDrawVisible(!state.drawVisible));
+  on(el.presentToggle, "click", togglePresentation);
+  on(el.presentAudio, "click", toggleActiveAudio);
 
   on(el.splitToggle, "click", toggleSplit);
   on(el.fsBtn, "click", toggleFullscreen);
@@ -3452,6 +3917,8 @@ function wireEvents() {
   });
   on(el.dirClose, "click", closeDirPicker);
   on(el.setupScan, "click", setupScan);
+  on(el.setupDbCheck, "click", runDatabaseAction);
+  on(el.setupDbBackup, "click", runDatabaseAction);
   on(el.setupTeacherLock, "change", toggleTeacherLock);
   on(el.setupPath, "keydown", (e) => { if (e.key === "Enter") setupScan(); });
   on(el.setupModal, "click", (e) => { if (e.target === el.setupModal) closeSetup(); });
@@ -3599,11 +4066,7 @@ function wireEvents() {
   });
   on(el.abBack, "click", () => { el.abAudio.currentTime = Math.max(0, el.abAudio.currentTime - 5); });
   on(el.abFwd, "click", () => { el.abAudio.currentTime = el.abAudio.currentTime + 5; });
-  on(el.abMiniPlay, "click", () => {
-    if (!hasTrack || !el.abAudio) return;
-    if (el.abAudio.paused) el.abAudio.play().catch(() => {});
-    else el.abAudio.pause();
-  });
+  on(el.abMiniPlay, "click", toggleActiveAudio);
   on(el.audioMinimize, "click", () => setAudioMinimized(!audioMinimized));
   on(el.audioClose, "click", () => {
     if (el.abAudio) el.abAudio.pause();
@@ -3625,6 +4088,7 @@ function wireEvents() {
 
   on(el.vmClose, "click", closeVideo);
   on(el.vmSubs, "click", toggleVideoSubtitles);
+  on(el.vmVideo.textTracks, "change", updateSubtitlesButton);
   if (el.vmTranscriptBtn) on(el.vmTranscriptBtn, "click", toggleVideoTranscript);
   on(el.videoModal, "click", (e) => { if (e.target === el.videoModal) closeVideo(); });
   document.querySelectorAll("#video-modal .modal-controls button[data-rate]").forEach((btn) => {
@@ -3789,8 +4253,18 @@ function flushPendingSaves() {
 }
 
 function onKeyDown(e) {
+  if (e.key === "Escape" && !extraPanel.classList.contains("hidden") &&
+      !document.querySelector(".modal:not(.hidden)")) {
+    setExtraOpen(false);
+    moreButton.focus();
+    return;
+  }
   // Escape has a strict priority order (see Gate 4B addendum).
   if (e.key === "Escape" || e.code === "Escape") {
+    if (!$("level-search").classList.contains("hidden")) { levelSearch.close(); return; }
+    if (!$("vocabulary-modal").classList.contains("hidden")) { vocabulary.close(); return; }
+    if (!$("plan-modal").classList.contains("hidden")) { lessonPlan.close(); return; }
+    if (!$("live-modal").classList.contains("hidden")) { liveLesson.close(); return; }
     if (el.helpModal && !el.helpModal.classList.contains("hidden")) { el.helpModal.classList.add("hidden"); return; }
     if (el.nasUnlockModal && !el.nasUnlockModal.classList.contains("hidden")) { closeNasUnlock(); return; }
     if (!el.setupModal.classList.contains("hidden")) { closeSetup(); return; }
@@ -3803,12 +4277,28 @@ function onKeyDown(e) {
     if (editableTarget(e.target) && typeof e.target.blur === "function") {
       e.target.blur();
     }
+    if (lessonMode) { setLessonMode(null); return; }
+    if (presentation) { togglePresentation(); return; }
     if (state.tool !== "cursor") { setTool("cursor"); return; }
     return;
   }
 
   if (document.querySelector(".modal:not(.hidden)")) return;
+  if (e.code === "F8" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (editableTarget(e.target) && e.target !== el.pageInput) return;
+    e.preventDefault();
+    if (!e.repeat) togglePresentation();
+    return;
+  }
   if (editableTarget(e.target)) return;   // bug 4: never steal keys while typing
+  // Let the browser handle playback and seeking inside native audio controls.
+  if (e.target === el.abAudio && ["ArrowLeft", "ArrowRight", "Space"].includes(e.code)) return;
+
+  if (e.key === "/" && !e.ctrlKey && !e.altKey && !e.metaKey && manifest) {
+    e.preventDefault();
+    levelSearch.open(manifest, libraryEpoch);
+    return;
+  }
 
   if (e.key === "?" && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
@@ -3823,8 +4313,7 @@ function onKeyDown(e) {
       (!el.helpModal || el.helpModal.classList.contains("hidden"))) {
     if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
     e.preventDefault();
-    if (el.abAudio.paused) el.abAudio.play().catch(() => {});
-    else el.abAudio.pause();
+    toggleActiveAudio();
     return;
   }
 
@@ -3837,8 +4326,13 @@ function onKeyDown(e) {
   const map = { KeyV: "cursor", KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyT: "text" };
   if (e.code in map) { e.preventDefault(); setTool(map[e.code]); return; }
 
-  if (e.code === "ArrowRight") { e.preventDefault(); gotoPage(state.page + state.view); }
-  else if (e.code === "ArrowLeft") { e.preventDefault(); gotoPage(state.page - state.view); }
+  if (e.code === "ArrowRight" || (presentation && e.code === "PageDown")) {
+    e.preventDefault();
+    gotoPage(state.page + state.view);
+  } else if (e.code === "ArrowLeft" || (presentation && e.code === "PageUp")) {
+    e.preventDefault();
+    gotoPage(state.page - state.view);
+  }
 }
 
 async function reconcileActiveProfile() {

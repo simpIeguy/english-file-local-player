@@ -52,7 +52,7 @@ class SplitRelayoutTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def _start_session(self):
+    def _start_session(self, *, classroom=False):
         src_root = self.tmp / "lib"
         _build_split_library(src_root)
         data_dir = self.tmp / "data"
@@ -93,19 +93,20 @@ class SplitRelayoutTests(unittest.TestCase):
             EF_HOST="127.0.0.1",
             EF_PORT=str(port),
         )
+        command = [sys.executable, "-m", "uvicorn", "src.server:app", "--host", "127.0.0.1",
+                   "--port", str(port), "--log-level", "warning"]
+        if classroom:
+            # Simulate the student in a second browser without opening a LAN socket.
+            command = [sys.executable, "-c", """
+import os, uvicorn
+from src import server
+server.is_lan_mode = lambda: True
+server.lan_urls = lambda: []
+server.is_local_client = lambda request: not request.headers.get("X-Test-Student")
+uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_level="warning")
+"""]
         srv = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "src.server:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--log-level",
-                "warning",
-            ],
+            command,
             cwd=str(PROJECT_ROOT),
             env=env,
             stdout=subprocess.DEVNULL,
@@ -143,6 +144,148 @@ class SplitRelayoutTests(unittest.TestCase):
         state["chrome"] = chrome_proc
         state["cdp"] = cdp
         return cdp
+
+    def test_live_classroom_two_browsers(self):
+        teacher = self._start_session(classroom=True)
+        _wait_until(teacher, "document.querySelector('#profiles-modal:not(.hidden) #profiles-close')?.offsetWidth > 0")
+        teacher.eval("document.querySelector('#profiles-close').click()")
+        proc, student = _launch_cdp_browser(self.chrome_exe, "about:blank", self.tmp / "student")
+        self.addCleanup(proc.wait, timeout=8)
+        self.addCleanup(student.close)
+        student.send("Network.enable")
+        student.send("Network.setExtraHTTPHeaders", {"headers": {"X-Test-Student": "yes"}})
+        student.send("Emulation.setDeviceMetricsOverride", {
+            "width": 390, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+        })
+        student.send("Page.navigate", {"url": teacher.eval("location.href")})
+        _wait_until(student, "document.querySelector('#profiles-modal:not(.hidden) #profiles-close')?.offsetWidth > 0")
+        student.eval("document.querySelector('#profiles-close').click()")
+        self.assertEqual(student.eval("document.querySelector('#live-btn').textContent"), "Follow")
+        self.assertFalse(student.eval("!!document.querySelector('#plan-btn').offsetWidth"))
+        student.eval("document.querySelector('#live-btn').click()")
+        _wait_until(student, "document.querySelector('.ll-empty').offsetWidth > 0")
+        self.assertTrue(teacher.eval("""(async () => (await fetch('/api/curtains/05_intermediate_plus/sb/1', {
+            method:'PUT', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({items:[{x:0.1,y:0.1,w:0.4,h:0.2,open:false}],base_revision:0})
+        })).ok)()"""))
+        teacher.eval("document.querySelector('#live-btn').click()")
+        _wait_until(student, "document.querySelector('.ll-curtain')?.offsetWidth > 0")
+        self.assertTrue(student.eval("""(() => {
+            const page = document.querySelector('.ll-page-img').getBoundingClientRect();
+            const mask = document.querySelector('.ll-curtain').getBoundingClientRect();
+            return page.right <= innerWidth && Math.abs(mask.width / page.width - 0.4) < 0.01;
+        })()"""))
+        teacher.eval("document.querySelector('#next-page').click()")
+        _wait_until(student, "document.querySelector('.ll-page-img').currentSrc.includes('/page/2?')")
+        self.assertFalse(student.eval("!!document.querySelector('.ll-curtain')"))
+        self.assertEqual(student.eval("document.querySelector('#pages .page-wrap').dataset.page"), "1")
+        teacher.eval("document.querySelector('#topbar [data-book=tg]').click()")
+        _wait_until(student, "document.querySelector('.ll-empty').offsetWidth > 0")
+        self.assertEqual(teacher.eval("document.querySelector('#live-btn').getAttribute('aria-pressed')"), "false")
+        student.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape"})
+        self.assertTrue(student.eval("document.querySelector('#live-modal').classList.contains('hidden')"))
+        for browser in (teacher, student):
+            self.assertEqual(browser.js_errors, [])
+            self.assertEqual(browser.failed_reqs, [])
+
+    def test_plan_navigation_and_question(self):
+        cdp = self._start_session()
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            cdp.eval("document.querySelector('#plan-btn').click()")
+            _wait_until(cdp, "document.querySelector('.lp-controls')?.offsetWidth > 0")
+            if width == 1280:
+                cdp.eval("document.querySelector('.lp-controls .primary').click()")
+                _wait_until(cdp, "document.querySelector('.lp-go') && !document.querySelector('.lp-act-del').disabled")
+                cdp.eval("""(() => {
+                    document.querySelector('.lp-controls .lp-btn[aria-expanded]').click();
+                    const fields = document.querySelectorAll('.lp-textarea');
+                    fields[0].value = 'Test prompt';
+                    fields[1].value = 'Test answer';
+                    document.querySelector('.lp-qform').requestSubmit();
+                })()""")
+            _wait_until(cdp, "document.querySelector('.lp-reveal-btn')?.offsetWidth > 0")
+            self.assertTrue(cdp.eval("document.querySelector('.lp-answer').hidden || !document.querySelector('.lp-answer').offsetWidth"))
+            cdp.eval("document.querySelector('.lp-reveal-btn').click()")
+            self.assertEqual(cdp.eval("document.querySelector('.lp-answer').innerText"), "Test answer")
+            self.assertTrue(cdp.eval("Array.from(document.querySelectorAll('.lp-list,.lp-box')).every(x=>x.scrollWidth<=x.clientWidth+1)"))
+            cdp.eval("document.querySelector('.lp-go').click()")
+            _wait_until(cdp, "document.querySelector('#pages .page-wrap').dataset.page === '1'")
+            cdp.eval("document.querySelector('#next-page').click()")
+            _wait_until(cdp, "document.querySelector('#pages .page-wrap').dataset.page === '2'")
+        self.assertEqual(cdp.js_errors, [])
+        self.assertEqual(cdp.failed_reqs, [])
+
+    def test_zoom_input_and_fullscreen_failure(self):
+        cdp = self._start_session()
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        zoom = "document.getElementById('zoom-value')"
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            if width == 390:
+                _wait_until(cdp, "!!document.querySelector('#topbar-extra #zoom-value')")
+                cdp.eval("document.querySelector('#topbar-more').click()")
+            _wait_until(cdp, "document.querySelector('#zoom-value').offsetWidth > 0")
+            for value, key in (("213", "Enter"), ("350", "Escape"), ("401", "blur")):
+                cdp.eval(f"{zoom}.focus()")
+                cdp.send("Input.insertText", {"text": value})
+                if key == "blur":
+                    cdp.eval(f"{zoom}.blur()")
+                else:
+                    cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "code": key})
+                self.assertEqual(cdp.eval(f"{zoom}.textContent"), "213%", (width, key))
+            cdp.eval("document.getElementById('zoom-fit').click()")
+            self.assertEqual(cdp.eval(f"{zoom}.textContent"), "100%")
+            cdp.eval("""document.documentElement.requestFullscreen = () => Promise.reject(new Error('blocked'));
+                        document.getElementById('fs-btn').click()""")
+            _wait_until(cdp, "document.getElementById('viewer-status').textContent.includes('Fullscreen')")
+            self.assertFalse(cdp.eval("document.getElementById('fs-btn').classList.contains('active')"))
+        self.assertEqual(cdp.js_errors, [])
+
+    def test_quick_fit_and_page_turn_skip_old_page_downscale(self):
+        cdp = self._start_session()
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        cdp.eval("""for (let i = 0; i < 4; i++) document.getElementById('zoom-in').click()""")
+        _wait_until(cdp, """(() => {
+            const img = document.querySelector('#pages img');
+            return img.complete && img.naturalWidth && img.currentSrc.includes('scale=2.8');
+        })()""")
+        cdp.eval("""(() => {
+            const previous = document.querySelector('#pages img');
+            window.oldPageChanges = [];
+            new MutationObserver(records => window.oldPageChanges.push(...records.map(r => r.attributeName)))
+                .observe(previous, {attributes: true, attributeFilter: ['src']});
+            document.getElementById('zoom-fit').click();
+            document.getElementById('next-page').click();
+        })()""")
+        _wait_until(cdp, """(() => {
+            const img = document.querySelector('#pages img');
+            return img.complete && img.naturalWidth && img.currentSrc.includes('/page/2?scale=2&');
+        })()""")
+        self.assertEqual(cdp.eval("window.oldPageChanges"), [])
+        self.assertEqual(cdp.js_errors, [])
+
+    def test_adjacent_page_prefetch_avoids_second_transfer(self):
+        cdp = self._start_session()
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        transfers = """performance.getEntriesByType('resource').filter(entry =>
+            new URL(entry.name).pathname.endsWith('/books/sb/page/2') &&
+            entry.transferSize > 0).length"""
+        _wait_until(cdp, transfers + " >= 1", timeout=4)
+        self.assertEqual(cdp.eval("document.querySelector('#pages .page-wrap').dataset.page"), "1")
+        cdp.eval("document.getElementById('next-page').click()")
+        _wait_until(cdp, """(() => {
+            const img = document.querySelector('#pages img');
+            return img.complete && img.naturalWidth && img.currentSrc.includes('/books/sb/page/2?');
+        })()""")
+        self.assertEqual(cdp.eval(transfers), 1)
+        self.assertEqual(cdp.js_errors, [])
+        self.assertEqual(cdp.failed_reqs, [])
 
     def test_split_relayout_counts_and_modes(self):
         cdp = self._start_session()
@@ -327,3 +470,170 @@ class SplitRelayoutTests(unittest.TestCase):
         self.assertEqual(hidden_1p["splitScaleWrites"], 0, hidden_1p)
         self.assertEqual(hidden_2p["relayoutSplitCalls"], 0, hidden_2p)
         self.assertEqual(hidden_2p["splitScaleWrites"], 0, hidden_2p)
+
+    def test_present_toggle_and_navigation(self):
+        cdp = self._start_session()
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+
+        def press(code):
+            for event in ("keyDown", "keyUp"):
+                cdp.send("Input.dispatchKeyEvent", {"type": event, "key": code, "code": code})
+
+        cdp.eval("document.getElementById('split-toggle').click()")
+        press("KeyP")
+        presenting = "document.body.classList.contains('presenting')"
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            cdp.eval("document.getElementById('present-toggle').click()")
+            self.assertTrue(cdp.eval(presenting))
+            self.assertTrue(cdp.eval("""['sidebar', 'split-pane', 'draw-toolbar'].every(id =>
+                document.getElementById(id).offsetWidth === 0)"""))
+            self.assertTrue(cdp.eval("""['page-capsule', 'present-toggle', 'draw-toggle'].every(id => {
+                const r = document.getElementById(id).getBoundingClientRect();
+                return r.width > 0 && r.left >= 0 && r.right <= innerWidth;
+            })"""))
+            self.assertEqual(cdp.eval("!!document.querySelector('#zoom-capsule').offsetWidth"), width >= 680)
+            cdp.eval("document.querySelector('#draw-toggle').click()")
+            self.assertTrue(cdp.eval("""['lesson-curtains','lesson-laser','lesson-spotlight','lesson-timer-toggle'].every(id => {
+                const r = document.getElementById(id).getBoundingClientRect();
+                return r.width > 0 && r.left >= 0 && r.right <= innerWidth;
+            })"""))
+            cdp.eval("document.querySelector('#draw-toggle').click()")
+            if width >= 680:
+                cdp.eval("document.querySelector('#zoom-in').click()")
+                _wait_until(cdp, "document.querySelector('#zoom-value').textContent === '125%'")
+                cdp.eval("document.querySelector('#zoom-fit').click()")
+                _wait_until(cdp, "document.querySelector('#zoom-value').textContent === '100%'")
+                self.assertTrue(cdp.eval(presenting))
+            for key, page in (("PageDown", 2), ("PageUp", 1)):
+                press(key)
+                _wait_until(cdp, f"document.querySelector('#pages .page-wrap').dataset.page === '{page}'")
+            press("KeyH")
+            self.assertTrue(cdp.eval("document.querySelector('#viewer').classList.contains('tool-highlighter')"))
+            self.assertEqual(cdp.eval("JSON.parse(localStorage.ef_state_v3).tool"), "pen")
+            press("?")
+            press("Escape")
+            self.assertTrue(cdp.eval(presenting))
+            press("Escape")
+            self.assertFalse(cdp.eval(presenting))
+            self.assertTrue(cdp.eval("document.querySelector('#viewer').classList.contains('tool-pen')"))
+            self.assertTrue(cdp.eval("document.getElementById('split-pane').offsetWidth > 0"))
+            self.assertTrue(cdp.eval("document.getElementById('draw-toolbar').offsetWidth > 0"))
+        self.assertEqual(cdp.js_errors, [])
+        self.assertEqual(cdp.failed_reqs, [])
+
+    def test_lesson_tools_curtains_laser_timer(self):
+        """Lesson tools: curtain draw + persistence, laser pointer and timer.
+
+        Covers both interaction paths at desktop (1280) and narrow (390) widths:
+        the draw toolbar opens via #draw-toggle, #lesson-curtains enables the
+        edit layer which persists a closed curtain across page navigation,
+        #lesson-laser shows the pointer dot on move and Esc deactivates it, and
+        #lesson-timer-toggle opens #lesson-timer whose Start button toggles
+        Start <-> Pause.
+        """
+        cdp = self._start_session()
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+
+        def press(key):
+            for event in ("keyDown", "keyUp"):
+                cdp.send("Input.dispatchKeyEvent", {"type": event, "key": key, "code": key})
+
+        editing_layer = ("document.querySelector('#pages .curtains-layer.is-editing') || "
+                         "document.querySelector('.curtains-layer.is-editing')")
+
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+
+            if width == 390:
+                press("F8")
+                _wait_until(cdp, "document.body.classList.contains('presenting')")
+
+            # The lesson controls live in the drawing toolbar: open it first.
+            if not cdp.eval("document.getElementById('draw-toolbar').offsetWidth > 0"):
+                cdp.eval("document.getElementById('draw-toggle').click(); true")
+            _wait_until(cdp, "document.getElementById('draw-toolbar').offsetWidth > 0")
+            self.assertFalse(cdp.eval(
+                "document.getElementById('draw-toolbar').classList.contains('hidden')"))
+
+            # --- Curtains: enter edit mode and drag one out on the page.
+            if not cdp.eval("!!document.querySelector('.curtains-layer.is-editing')"):
+                cdp.eval("document.getElementById('lesson-curtains').click(); true")
+            _wait_until(cdp, f"!!({editing_layer})")
+            self.assertEqual(cdp.eval("document.getElementById('lesson-curtains').getAttribute('aria-pressed')"), "true")
+            self.assertFalse(cdp.eval("document.getElementById('curtain-show').classList.contains('hidden')"))
+
+            before = cdp.eval("document.querySelectorAll('#pages .curtain-item').length")
+            rect = cdp.eval("document.querySelector('#pages .curtains-layer').getBoundingClientRect().toJSON()")
+            y = rect["top"] + rect["height"] * (0.2 if width == 1280 else 0.55)
+            x = rect["left"] + rect["width"] * 0.2
+            for event, dx, dy in (("mousePressed", 0, 0), ("mouseMoved", 80, 55), ("mouseReleased", 80, 55)):
+                cdp.send("Input.dispatchMouseEvent", {
+                    "type": event, "button": "left", "buttons": int(event != "mouseReleased"),
+                    "x": x + dx, "y": y + dy, "clickCount": 1,
+                })
+            _wait_until(cdp, f"document.querySelectorAll('#pages .curtain-item').length > {before}")
+            _wait_until(cdp, "(() => { const l = document.querySelector('#pages .curtains-layer'); "
+                             "return !!l && !l.classList.contains('is-pending'); })()")
+            drawn = cdp.eval("document.querySelectorAll('#pages .curtain-item').length")
+            self.assertGreaterEqual(
+                cdp.eval("document.querySelectorAll('#pages .curtain-item.is-closed').length"), 1)
+
+            # ...then confirm the closed cover survives leaving the page and coming back.
+            cdp.eval("document.getElementById('next-page').click(); true")
+            _wait_until(cdp, "document.querySelector('#pages .page-wrap')?.dataset.page === '2'")
+            _wait_until(cdp, f"document.querySelectorAll('#pages .curtain-item').length < {drawn}")
+            cdp.eval("document.getElementById('prev-page').click(); true")
+            _wait_until(cdp, "document.querySelector('#pages .page-wrap')?.dataset.page === '1'")
+            _wait_until(cdp, f"document.querySelectorAll('#pages .curtain-item.is-closed').length >= {drawn}")
+
+            # --- Laser: activating shows the pointer dot on move; Esc deactivates.
+            if not cdp.eval("(() => { const o = document.querySelector('.lesson-pointer-overlay'); "
+                            "return !!o && !o.hidden && o.dataset.mode === 'laser'; })()"):
+                cdp.eval("document.getElementById('lesson-laser').click(); true")
+            _wait_until(cdp, "(() => { const o = document.querySelector('.lesson-pointer-overlay'); "
+                             "return !!o && !o.hidden && o.dataset.mode === 'laser'; })()")
+            point = cdp.eval("""(() => {
+                const o = document.querySelector('.lesson-pointer-overlay').getBoundingClientRect();
+                return {x: o.left + o.width * 0.3, y: o.top + o.height * 0.7};
+            })()""")
+            cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": point["x"], "y": point["y"]})
+            _wait_until(cdp, "(() => { const d = document.querySelector('.lesson-pointer-dot'); "
+                             "return !!d && !d.hidden; })()")
+            press("Escape")
+            _wait_until(cdp, "(() => { const o = document.querySelector('.lesson-pointer-overlay'); "
+                             "return !!o && o.hidden; })()")
+            self.assertEqual(cdp.eval("document.getElementById('lesson-laser').getAttribute('aria-pressed')"), "false")
+
+            cdp.eval("document.getElementById('lesson-spotlight').click()")
+            _wait_until(cdp, "document.querySelector('.lesson-pointer-spotlight').hidden === false")
+            self.assertTrue(cdp.eval("""(() => {
+                const r = document.querySelector('.curtain-item').getBoundingClientRect();
+                return !!document.elementFromPoint(r.left + 5, r.top + 5)?.closest('.lesson-pointer-overlay');
+            })()"""))
+            press("Escape")
+            self.assertEqual(cdp.eval("document.querySelectorAll('.curtain-item.is-closed').length"), drawn)
+
+            # --- Timer: the toggle opens the panel and Start toggles to Pause.
+            if cdp.eval("document.getElementById('lesson-timer').classList.contains('hidden')"):
+                cdp.eval("document.getElementById('lesson-timer-toggle').click(); true")
+            _wait_until(cdp, "(() => { const t = document.getElementById('lesson-timer'); "
+                             "const p = t && t.querySelector('.lt-panel'); "
+                             "return !!p && !t.classList.contains('hidden') && p.getBoundingClientRect().width > 0; })()")
+            cdp.eval("document.querySelector('#lesson-timer .lt-start').click(); true")
+            _wait_until(cdp, "document.querySelector('#lesson-timer .lt-start').textContent === 'Pause'")
+            cdp.eval("document.querySelector('#lesson-timer .lt-start').click(); true")
+            _wait_until(cdp, "document.querySelector('#lesson-timer .lt-start').textContent === 'Start'")
+            # Close again so the next width starts from a clean lesson state.
+            cdp.eval("document.getElementById('lesson-timer-toggle').click(); true")
+            _wait_until(cdp, "document.getElementById('lesson-timer').classList.contains('hidden')")
+
+            print(f"  [Lesson tools] width={width} curtains={drawn}")
+
+        cdp.drain(0.3)
+        self.assertEqual(cdp.js_errors, [], f"JS errors: {cdp.js_errors}")
+        self.assertEqual(cdp.failed_reqs, [], f"Failed HTTP reqs: {cdp.failed_reqs}")

@@ -29,10 +29,12 @@ import json
 import os
 import secrets
 import sqlite3
+import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 
 try:
     from .json_files import read_index
@@ -93,6 +95,33 @@ CREATE TABLE IF NOT EXISTS annotations (
     page         INTEGER NOT NULL,
     strokes_json TEXT    NOT NULL,
     updated_at   TEXT,
+    PRIMARY KEY (profile_id, level_id, book, page)
+);
+
+CREATE TABLE IF NOT EXISTS lesson_plans (
+    profile_id TEXT NOT NULL,
+    level_id TEXT NOT NULL,
+    items_json TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, level_id)
+);
+
+CREATE TABLE IF NOT EXISTS vocabulary (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    term TEXT NOT NULL,
+    meaning TEXT NOT NULL,
+    revision INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vocabulary_profile ON vocabulary(profile_id, term COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS curtains (
+    profile_id TEXT NOT NULL,
+    level_id TEXT NOT NULL,
+    book TEXT NOT NULL,
+    page INTEGER NOT NULL,
+    items_json TEXT NOT NULL,
+    revision INTEGER NOT NULL,
     PRIMARY KEY (profile_id, level_id, book, page)
 );
 
@@ -290,6 +319,52 @@ def path():
     return _PATH
 
 
+def _read_only_state() -> sqlite3.Connection:
+    # A separate reader sees committed changes without holding the writer's
+    # lock for the duration of a check or an incremental backup.
+    uri = _PATH.resolve(strict=True).as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True)
+
+
+def _check_database(conn: sqlite3.Connection) -> None:
+    if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+        raise sqlite3.DatabaseError("Database check failed")
+    # SQLite considers an empty, zero-byte file a valid database.
+    if not conn.execute("SELECT 1 FROM profiles WHERE id=?", (DEFAULT_PROFILE_ID,)).fetchone():
+        raise sqlite3.DatabaseError("Missing default profile")
+
+
+def check_database() -> None:
+    with closing(_read_only_state()) as source:
+        _check_database(source)
+
+
+def backup_database(directory: Path) -> Path:
+    """Publish a checked snapshot beside its temporary file on the same volume."""
+    directory.mkdir(mode=0o700, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=f"user_state-{stamp}-",
+                                     suffix=".tmp", delete=False) as handle:
+        temporary = Path(handle.name)
+    destination = temporary.with_suffix(".db")
+    deadline = monotonic() + 60
+
+    def check_deadline(status, remaining, total):
+        if status != sqlite3.SQLITE_DONE and monotonic() > deadline:
+            raise TimeoutError("Database backup timed out")
+
+    try:
+        with closing(_read_only_state()) as source, closing(sqlite3.connect(temporary)) as snapshot:
+            source.backup(snapshot, pages=128, progress=check_deadline)
+            _check_database(snapshot)
+        if destination.exists():
+            raise FileExistsError(destination)
+        temporary.rename(destination)
+        return destination
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def migrate_offsets_from_config(config_path, profile_id: str = DEFAULT_PROFILE_ID) -> int:
     """Copy ``{"offsets": {...}}`` from an old user_config.json into ``book_state``.
 
@@ -427,7 +502,8 @@ def delete_profile(profile_id) -> bool:
         if row is None:
             return False
         try:
-            for table in ("book_state", "annotations", "text_boxes", "pins", "bookmarks"):
+            for table in ("book_state", "annotations", "curtains", "vocabulary", "lesson_plans",
+                          "text_boxes", "pins", "bookmarks"):
                 conn.execute(
                     "DELETE FROM %s WHERE profile_id=?" % table, (profile_id,)
                 )
@@ -883,6 +959,90 @@ def _parse_strokes_json(raw_json: str) -> list:
     if not isinstance(data, list):
         raise ValueError("Invalid stored drawing")
     return data
+
+
+def get_plan(profile_id, level_id):
+    with _LOCK:
+        row = _conn().execute(
+            "SELECT items_json, revision FROM lesson_plans WHERE profile_id=? AND level_id=?",
+            (profile_id, level_id)).fetchone()
+    if row is None:
+        return {"items": [], "revision": 0}
+    return {"items": json.loads(row["items_json"]), "revision": row["revision"]}
+
+
+def save_plan(profile_id, level_id, items, base_revision):
+    payload = json.dumps(items, ensure_ascii=False)
+    with _profile_write(profile_id) as conn, conn:
+        if base_revision == 0:
+            result = conn.execute(
+                "INSERT OR IGNORE INTO lesson_plans(profile_id,level_id,items_json,revision) VALUES(?,?,?,1)",
+                (profile_id, level_id, payload))
+        else:
+            result = conn.execute(
+                "UPDATE lesson_plans SET items_json=?, revision=revision+1 "
+                "WHERE profile_id=? AND level_id=? AND revision=?",
+                (payload, profile_id, level_id, base_revision))
+        return result.rowcount == 1
+
+
+def list_vocabulary(profile_id):
+    with _LOCK:
+        rows = _conn().execute(
+            "SELECT id,term,meaning,revision FROM vocabulary WHERE profile_id=? ORDER BY term COLLATE NOCASE,id",
+            (profile_id,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def save_word(profile_id, term, meaning, *, word_id=None, base_revision=0):
+    with _profile_write(profile_id) as conn, conn:
+        if word_id is None:
+            word_id = secrets.token_hex(12)
+            conn.execute("INSERT INTO vocabulary(id,profile_id,term,meaning,revision) VALUES(?,?,?,?,1)",
+                         (word_id, profile_id, term, meaning))
+        else:
+            result = conn.execute(
+                "UPDATE vocabulary SET term=?, meaning=?, revision=revision+1 "
+                "WHERE id=? AND profile_id=? AND revision=?",
+                (term, meaning, word_id, profile_id, base_revision))
+            if not result.rowcount:
+                return None
+    return {"id": word_id, "term": term, "meaning": meaning, "revision": base_revision + 1}
+
+
+def delete_word(profile_id, word_id, base_revision):
+    with _profile_write(profile_id) as conn, conn:
+        return conn.execute(
+            "DELETE FROM vocabulary WHERE id=? AND profile_id=? AND revision=?",
+            (word_id, profile_id, base_revision)).rowcount == 1
+
+
+def get_curtains(level_id, book, page, profile_id):
+    with _LOCK:
+        row = _conn().execute(
+            "SELECT items_json, revision FROM curtains WHERE profile_id=? AND level_id=? AND book=? AND page=?",
+            (profile_id, level_id, book, page),
+        ).fetchone()
+    if row is None:
+        return {"items": [], "revision": 0}
+    return {"items": json.loads(row["items_json"]), "revision": row["revision"]}
+
+
+def save_curtains(level_id, book, page, profile_id, items, base_revision):
+    # Keep an empty row after clearing so stale devices cannot recreate deleted masks.
+    key = (profile_id, level_id, book, page)
+    payload = json.dumps(items, allow_nan=False)
+    with _profile_write(profile_id) as conn, conn:
+        if base_revision == 0:
+            result = conn.execute(
+                "INSERT OR IGNORE INTO curtains(profile_id,level_id,book,page,items_json,revision) "
+                "VALUES(?,?,?,?,?,1)", (*key, payload))
+        else:
+            result = conn.execute(
+                "UPDATE curtains SET items_json=?, revision=revision+1 "
+                "WHERE profile_id=? AND level_id=? AND book=? AND page=? AND revision=?",
+                (payload, *key, base_revision))
+        return result.rowcount == 1
 
 
 def get_strokes_state(level_id, book, page, profile_id: str = DEFAULT_PROFILE_ID) -> dict:

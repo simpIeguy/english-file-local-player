@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -131,6 +132,14 @@ class PortableLauncherAndOfflineTests(unittest.TestCase):
                 names = zf.namelist()
             self.assertFalse(any("/data/" in n or n.endswith("/data") for n in names), zp.name)
             self.assertFalse(any("/audit/" in n or n.endswith(".db") for n in names), zp.name)
+            self.assertEqual(
+                [n.split("/docs/revision/")[-1] for n in names if "/docs/revision/" in n],
+                ["CHANGELOG.md"],
+            )
+            for module in ("curtains", "lesson_pointer", "lesson_timer", "video_practice",
+                           "level_search", "vocabulary", "lesson_plan", "live_lesson"):
+                for ext in ("js", "css"):
+                    self.assertTrue(any(n.endswith(f"/web/{module}.{ext}") for n in names), module)
             # Check bat/sh launchers in archive use clean syntax / LF
             with zipfile.ZipFile(zp) as zf:
                 for n in names:
@@ -194,10 +203,34 @@ class BrowserInputAndPerfTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def _start_synthetic_session(self, name: str, with_audio: bool = False, *, remote=False):
+    def _start_synthetic_session(self, name: str, with_audio: bool = False, *, remote=False, video=None):
         """Boot uvicorn + headless Chrome over a synthetic library with cleanup."""
         src_root = self.tmp / f"lib_{name}"
         _build_synthetic_library(src_root, with_audio=with_audio)
+        videos = []
+        if video:
+            for clip_id, transcript in (
+                ("first", "Speaker: First synthetic line.\n" * 40),
+                ("second", "Speaker: Another synthetic line."),
+                ("no_text", "  "),
+                ("with_vtt", "Speaker: Timed synthetic line."),
+                ("missing_sub", None),
+            ):
+                rel = f"05. Intermediate Plus/{clip_id}.mp4"
+                shutil.copyfile(video, src_root / rel)
+                videos.append(dict(id=clip_id, label=clip_id, unit_id="1A",
+                                   rel_path=rel, transcript=transcript))
+            videos[0]["sub_rel_path"] = videos[1]["rel_path"]
+            vtt = src_root / "05. Intermediate Plus/with_vtt.vtt"
+            vtt.write_text(
+                "WEBVTT\n\n"
+                "00:00:00.000 --> 00:00:00.800\nTimed synthetic line.\n\n"
+                "00:00:01.000 --> 00:00:03.200\nSecond practice line.\n",
+                encoding="utf-8",
+            )
+            videos[3]["sub_vtt_rel_path"] = "05. Intermediate Plus/with_vtt.vtt"
+            videos[3]["sub_rel_path"] = videos[1]["rel_path"]
+            videos[4]["sub_rel_path"] = "05. Intermediate Plus/unavailable_sub.mp4"
         data_dir = self.tmp / f"data_{name}"
         (data_dir / "manifests").mkdir(parents=True, exist_ok=True)
         audio_list = (
@@ -216,7 +249,7 @@ class BrowserInputAndPerfTests(unittest.TestCase):
                 "books": {"sb": {"rel_path": "05. Intermediate Plus/Student's Book.pdf", "pages": 4}, "wb": None, "tg": None},
                 "units": [{"unit_id": "1A", "title": "Synthetic Unit", "sb_page_start": 1, "sb_page_end": 4, "audio_ids": [a["id"] for a in audio_list], "video_ids": []}],
                 "audio": audio_list,
-                "video": [],
+                "video": videos,
             },
         )
         json_files.write_json(data_dir / "app_settings.json", {"source_root": str(src_root)})
@@ -274,6 +307,158 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         state["cdp"] = cdp
         return port, srv, chrome_proc, cdp, t0
 
+    def test_video_transcript_stays_open_during_replay(self):
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg is required to generate the synthetic video fixture")
+        clip = self.tmp / "clip.mp4"
+        subprocess.run(
+            [ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=s=160x90:r=15",
+             "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
+            check=True, timeout=20,
+        )
+        port, _, _, cdp, _ = self._start_synthetic_session("transcript", video=clip)
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        cdp.eval("document.querySelector('[data-tab=video]').click()")
+        _wait_until(cdp, "document.querySelectorAll('#tab-video .video-card').length === 5")
+        cards = "document.querySelectorAll('#tab-video .video-card')"
+        hidden = "document.getElementById('vm-transcript').classList.contains('hidden')"
+        playing = "document.getElementById('vm-video').currentTime > 0"
+        close = "document.getElementById('vm-close').click()"
+        play_first = f"{cards}[0].querySelector('.mini').click()"
+        def replay():
+            cdp.send("Runtime.evaluate", {"expression": play_first, "userGesture": True})
+            _wait_until(cdp, playing)
+
+        replay()
+        self.assertTrue(cdp.eval(hidden))
+        cdp.eval(close)
+        cdp.eval(f"{cards}[0].querySelector('summary').click()")
+        self.assertTrue(cdp.eval("document.getElementById('video-modal').classList.contains('hidden')"))
+        self.assertTrue(cdp.eval(f"{cards}[0].querySelector('details').open"))
+
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            replay()
+            self.assertFalse(cdp.eval(hidden))
+            position = cdp.eval("""(() => {
+                const text = document.getElementById('vm-transcript');
+                const a = document.getElementById('vm-video').getBoundingClientRect();
+                const b = text.getBoundingClientRect();
+                return [b.left >= a.right, b.top >= a.bottom, text.scrollHeight > text.clientHeight];
+            })()""")
+            self.assertEqual(position, [width == 1280, width == 390, True], f"Layout at {width}px")
+            swap = cdp.eval("""(() => {
+                const video = document.getElementById('vm-video');
+                const button = document.getElementById('vm-subs');
+                video.pause();
+                video.currentTime = 1.5;
+                button.click();
+                button.click();
+                return button.disabled;
+            })()""")
+            self.assertTrue(swap)
+            _wait_until(cdp, "document.getElementById('vm-video').currentSrc.endsWith('/second.mp4')")
+            _wait_until(cdp, "!document.getElementById('vm-subs').disabled")
+            self.assertAlmostEqual(cdp.eval("document.getElementById('vm-video').currentTime"), 1.5, delta=0.1)
+            self.assertTrue(cdp.eval("document.getElementById('vm-video').paused"))
+            self.assertFalse(cdp.eval(hidden))
+            cdp.eval(close)
+
+        cdp.eval(f"{cards}[1].querySelector('.mini').click()")
+        self.assertTrue(cdp.eval(hidden))
+        cdp.eval("document.getElementById('vm-transcript-btn').click()")
+        self.assertIn("Another synthetic line", cdp.eval("document.getElementById('vm-transcript').textContent"))
+        cdp.eval(close)
+        self.assertIn("No transcript available", cdp.eval(f"{cards}[2].textContent"))
+        self.assertNotIn("No transcript available", cdp.eval(f"{cards}[0].textContent"))
+        cdp.eval(f"{cards}[2].querySelector('.mini').click()")
+        self.assertTrue(cdp.eval("document.getElementById('vm-transcript-btn').classList.contains('hidden')"))
+        cdp.eval(close)
+        url = f"http://127.0.0.1:{port}/api/media/05.%20Intermediate%20Plus/first.mp4"
+        request = urllib.request.Request(url, headers={"Range": "bytes=0-31"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as response:
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.read(), clip.read_bytes()[:32])
+        cdp.send("Runtime.evaluate", {
+            "expression": f"{cards}[3].querySelector('.mini').click()", "userGesture": True,
+        })
+        _wait_until(cdp, "document.getElementById('vm-video').currentTime > 0.1")
+        before = cdp.eval("""(() => {
+            const video = document.getElementById('vm-video');
+            video.pause();
+            return [video.currentSrc, video.currentTime];
+        })()""")
+        cdp.eval("document.getElementById('vm-subs').click()")
+        _wait_until(cdp, """(() => {
+            const track = document.querySelector('#vm-video track')?.track;
+            return track?.mode === 'showing' && track.cues?.[0]?.text === 'Timed synthetic line.';
+        })()""")
+        state = cdp.eval("""(() => {
+            const video = document.getElementById('vm-video');
+            return [video.currentSrc, video.currentTime, video.paused];
+        })()""")
+        self.assertTrue(state[2])
+        self.assertEqual(state[0], before[0])
+        self.assertAlmostEqual(state[1], before[1], delta=0.1)
+        cdp.eval("document.getElementById('vm-subs').click()")
+        self.assertEqual(cdp.eval("document.querySelector('#vm-video track').track.mode"), "disabled")
+        cdp.eval("document.querySelector('#vm-video track').track.mode = 'showing'")
+        _wait_until(cdp, "document.getElementById('vm-subs').getAttribute('aria-pressed') === 'true'")
+        cdp.eval(close)
+        self.assertFalse(cdp.eval("!!document.querySelector('#vm-video track')"))
+        cdp.eval(f"{cards}[4].querySelector('.mini').click()")
+        _wait_until(cdp, "document.getElementById('vm-video').readyState >= 1")
+        cdp.eval("""(() => {
+            const video = document.getElementById('vm-video');
+            video.pause();
+            video.currentTime = 2;
+            document.getElementById('vm-subs').click();
+        })()""")
+        _wait_until(cdp, """document.getElementById('vm-subs-status').textContent.includes('could not load') &&
+            !document.getElementById('vm-subs').disabled""")
+        self.assertTrue(cdp.eval("document.getElementById('vm-video').currentSrc.endsWith('/missing_sub.mp4')"))
+        self.assertAlmostEqual(cdp.eval("document.getElementById('vm-video').currentTime"), 2, delta=0.1)
+        cdp.eval(close)
+        pin_id = cdp.eval("""(async () => {
+            const response = await fetch('/api/pins', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({level_id: '05_intermediate_plus', book: 'sb',
+                    page: 1, x: .2, y: .25, media_type: 'video', media_id: 'first', label: 'Fixture'})
+            });
+            return (await response.json()).id;
+        })()""")
+        self.assertIsInstance(pin_id, int)
+        cdp.eval("location.reload(); true")
+        pin = f"document.querySelector('.pin-badge[data-pin-id=\"{pin_id}\"]')"
+        _wait_until(cdp, f"!!{pin}")
+        cdp.send("Runtime.evaluate", {"expression": f"{pin}.click()", "userGesture": True})
+        _wait_until(cdp, playing)
+
+    def test_local_database_controls(self):
+        _, _, _, cdp, _ = self._start_synthetic_session("backup")
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        cdp.eval("document.getElementById('setup-btn').click()")
+        _wait_until(cdp, "document.querySelector('#setup-db summary').offsetWidth > 0")
+        cdp.eval("document.querySelector('#setup-db summary').click()")
+        status = "document.getElementById('setup-db-status').textContent"
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            cdp.eval("document.getElementById('setup-db-check').click()")
+            _wait_until(cdp, status + ".includes('JPEG encoder')")
+            cdp.eval("document.getElementById('setup-db-backup').click()")
+            _wait_until(cdp, status + ".includes('backups/')")
+            filename = cdp.eval(status + ".split('backups/').pop()")
+            self.assertTrue((self.tmp / "data_backup" / "backups" / filename).is_file())
+            self.assertTrue(cdp.eval("""Array.from(document.querySelectorAll('.setup-box, #setup-db, #setup-db-status'))
+                .every(node => node.scrollWidth <= node.clientWidth + 1)"""))
+        self.assertEqual(len(list((self.tmp / "data_backup" / "backups").glob("*.db"))), 2)
+        self.assertEqual(cdp.js_errors, [])
+
     def test_remote_profile_controls(self):
         port, _, _, cdp, _ = self._start_synthetic_session("profiles", remote=True)
         for width in (1280, 390):
@@ -288,6 +473,7 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
             cdp.eval("document.querySelector('#profiles-admin-pin').value='123456'; "
                      "document.querySelector('#profiles-admin-unlock').click(); true")
             _wait_until(cdp, "document.querySelector('.profile-del')?.offsetWidth > 0")
+            self.assertTrue(cdp.eval("document.getElementById('setup-db').classList.contains('hidden')"))
             self.assertEqual(cdp.eval("document.querySelectorAll('.profile-del').length"), 1)
             self.assertFalse(cdp.eval("!!document.querySelector('[data-profile-id=default] .profile-del')"))
         cdp.eval("window.confirm = () => true; document.querySelector('.profile-del').click(); true")
@@ -444,6 +630,59 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
             f"zoom_peak_browser={peak_chrome_mb:.1f} MB (base {base_chrome_mb:.1f} MB, js_heap={heap_str})"
         )
 
+    def test_present_audio_and_layout_preferences(self):
+        _, _, _, cdp, _ = self._start_synthetic_session("present", with_audio=True)
+        _wait_until(cdp, "document.querySelector('#tab-audio .audio-card button') != null")
+        cdp.send("Runtime.evaluate", {
+            "expression": "document.querySelector('#tab-audio .audio-card button').click()",
+            "userGesture": True,
+        })
+        _wait_until(cdp, "document.getElementById('ab-audio').currentTime > 0")
+        cdp.eval("document.getElementById('sidebar-toggle-btn').click()")
+        cdp.send("Emulation.setDeviceMetricsOverride", {
+            "width": 390, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+        })
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "code": "F8", "key": "F8"})
+        _wait_until(cdp, "document.getElementById('present-audio').offsetWidth > 0")
+        self.assertTrue(cdp.eval("document.getElementById('topbar').scrollWidth <= innerWidth"))
+        for paused in ("true", "false"):
+            cdp.send("Runtime.evaluate", {
+                "expression": "document.getElementById('present-audio').click()", "userGesture": True,
+            })
+            _wait_until(cdp, f"document.getElementById('ab-audio').paused === {paused}")
+            self.assertTrue(cdp.eval("JSON.parse(localStorage.ef_state_v3).sidebarCollapsed"))
+        cdp.eval("document.getElementById('present-toggle').click()")
+        # Simulate delivery of the queued play event after leaving Present.
+        cdp.eval("document.getElementById('ab-audio').dispatchEvent(new Event('play'))")
+        self.assertTrue(cdp.eval("JSON.parse(localStorage.ef_state_v3).sidebarCollapsed"))
+        self.assertTrue(cdp.eval("document.getElementById('sidebar').classList.contains('collapsed')"))
+        self.assertFalse(cdp.eval("document.body.classList.contains('presenting')"))
+        self.assertEqual(cdp.js_errors, [])
+
+    def test_audio_focus_keeps_arrows_on_player(self):
+        *_, cdp, _t0 = self._start_synthetic_session("focus", with_audio=True)
+        _wait_until(cdp, "!!document.querySelector('#tab-audio .audio-card button')")
+        cdp.eval("window.player = document.querySelector('#ab-audio'); player.muted = true")
+        cdp.send("Runtime.evaluate", {"expression": "document.querySelector('#tab-audio .audio-card button').click()",
+                                      "userGesture": True})
+        _wait_until(cdp, "player.duration > 4 && !player.paused")
+        cdp.eval("player.pause(); player.currentTime = 1; player.focus()")
+        self.assertTrue(cdp.eval("document.activeElement === player"))
+        def arrow(key, code):
+            for event in ("keyDown", "keyUp"):
+                cdp.send("Input.dispatchKeyEvent", {"type": event, "key": key, "code": key, "windowsVirtualKeyCode": code})
+        page = "document.querySelector('#pages .page-wrap').dataset.page"
+        arrow("ArrowRight", 39)
+        _wait_until(cdp, "player.currentTime > 1")
+        self.assertEqual(cdp.eval(page), "1")
+        arrow("ArrowLeft", 37)
+        _wait_until(cdp, "player.currentTime <= 1.01")
+        cdp.eval("player.blur()")
+        arrow("ArrowRight", 39)
+        _wait_until(cdp, page + " === '2'")
+        self.assertEqual(cdp.js_errors, [])
+        self.assertEqual(cdp.failed_reqs, [])
+
     def test_compact_audio_ab_phrase_repeat(self):
         _port, _srv, _chrome, cdp, _t0 = self._start_synthetic_session("ab", with_audio=True)
         _wait_until(cdp, "!!document.querySelector('#tab-audio .audio-card button')")
@@ -504,6 +743,204 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         cdp.eval("(() => { const a = document.getElementById('ab-audio'); a.currentTime = 1.0; document.getElementById('ab-loop').click(); a.currentTime = 3.0; document.getElementById('ab-loop').click(); document.querySelectorAll('#tab-audio .audio-card .play-btn')[1].click(); })()")
         st_sw = cdp.eval("({txt: document.getElementById('ab-loop').textContent, pressed: document.getElementById('ab-loop').getAttribute('aria-pressed')})")
         self.assertEqual((st_sw["txt"], st_sw["pressed"]), ("A–B", "false"), st_sw)
+
+        cdp.drain(0.2)
+        self.assertEqual(cdp.js_errors, [], f"JS errors: {cdp.js_errors}")
+        self.assertEqual(cdp.failed_reqs, [], f"Failed HTTP reqs: {cdp.failed_reqs}")
+
+    def test_video_practice_modes_and_layout(self):
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg is required to generate the synthetic video fixture")
+        clip = self.tmp / "practice_clip.mp4"
+        subprocess.run(
+            [ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=s=160x90:r=15",
+             "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
+            check=True, timeout=20,
+        )
+        _, _, _, cdp, _ = self._start_synthetic_session("practice", video=clip)
+        _wait_until(cdp, "document.querySelector('#pages img')?.naturalWidth > 0")
+        cdp.eval("document.querySelector('[data-tab=video]').click()")
+        _wait_until(cdp, "document.querySelectorAll('#tab-video .video-card').length === 5")
+
+        cdp.send("Runtime.evaluate", {
+            "expression": "document.querySelectorAll('#tab-video .video-card')[3].querySelector('.mini').click()",
+            "userGesture": True,
+        })
+        _wait_until(cdp, "document.getElementById('vm-video').readyState >= 1")
+        cdp.eval("document.getElementById('vm-video').pause(); true")
+
+        # Open Practice bar via click -> track stays hidden (not showing) and 2 cues load
+        cdp.eval("document.getElementById('vm-practice-btn').click(); true")
+        _wait_until(cdp, """(() => {
+            const host = document.getElementById('vm-practice');
+            const cueBtn = host?.querySelector('.vp-btn-cues');
+            const track = document.querySelector('#vm-video track')?.track;
+            return host && !host.classList.contains('hidden')
+                && track?.mode === 'hidden'
+                && !host.querySelector('.vp-cue-group')?.classList.contains('hidden')
+                && cueBtn?.textContent === 'Cues (2)';
+        })()""", timeout=5.0)
+        self.assertEqual(cdp.eval("document.getElementById('vm-practice-btn').getAttribute('aria-expanded')"), "true")
+
+        # Desktop (1280px) and narrow (390px) layout fit without horizontal overflow
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+            })
+            layout = cdp.eval("""(() => {
+                const host = document.getElementById('vm-practice');
+                const box = document.querySelector('#video-modal .modal-box');
+                const hr = host.getBoundingClientRect();
+                const br = box.getBoundingClientRect();
+                return {
+                    hostH: hr.height,
+                    hostOverflow: host.scrollWidth > Math.ceil(host.clientWidth) + 1,
+                    boxOverflow: box.scrollWidth > Math.ceil(box.clientWidth) + 1,
+                    fitsViewport: hr.right <= window.innerWidth + 1 && br.right <= window.innerWidth + 1,
+                };
+            })()""")
+            self.assertGreater(layout["hostH"], 0, f"Width {width}: {layout}")
+            self.assertFalse(layout["hostOverflow"], f"Width {width}: {layout}")
+            self.assertFalse(layout["boxOverflow"], f"Width {width}: {layout}")
+            self.assertTrue(layout["fitsViewport"], f"Width {width}: {layout}")
+
+        cdp.send("Emulation.setDeviceMetricsOverride", {
+            "width": 1280, "height": 720, "deviceScaleFactor": 1, "mobile": False,
+        })
+
+        # Expand cues and click cue 2 -> seeks to >= 1.0s, plays, marks cue 2 active
+        cdp.eval("document.querySelector('#vm-practice .vp-btn-cues').click(); true")
+        _wait_until(cdp, "document.querySelectorAll('#vm-practice .vp-cue').length === 2")
+        cdp.send("Runtime.evaluate", {
+            "expression": "document.querySelector('#vm-practice .vp-cue[data-cue-index=\"1\"]').click(); true",
+            "userGesture": True,
+        })
+        _wait_until(cdp, """(() => {
+            const v = document.getElementById('vm-video');
+            const row = document.querySelector('#vm-practice .vp-cue[data-cue-index="1"]');
+            return v.currentTime >= 1.0 && !v.paused
+                && row?.classList.contains('is-active')
+                && row?.getAttribute('aria-current') === 'true';
+        })()""", timeout=5.0)
+        cdp.eval("document.getElementById('vm-video').pause(); true")
+
+        # Listening mode: words masked, Reveal uncovers active cue, Reveal All uncovers all
+        cdp.eval("""(() => {
+            const btns = Array.from(document.querySelectorAll('#vm-practice .vp-cue-group button'));
+            btns.find(b => b.textContent === 'Listening').click();
+        })()""")
+        _wait_until(cdp, """(() => {
+            const card = document.querySelector('#vm-practice .vp-cue-card');
+            const txt = card?.querySelector('.vp-cue-card-text')?.textContent || '';
+            return card && !card.classList.contains('hidden') && txt.includes('•') && !txt.includes('Second practice');
+        })()""")
+        cdp.eval("""(() => {
+            const btns = Array.from(document.querySelectorAll('#vm-practice .vp-cue-card-actions button'));
+            btns.find(b => b.textContent === 'Reveal').click();
+        })()""")
+        self.assertEqual(
+            cdp.eval("document.querySelector('#vm-practice .vp-cue-card-text').textContent"),
+            "Second practice line.",
+        )
+        cdp.eval("""(() => {
+            const btns = Array.from(document.querySelectorAll('#vm-practice .vp-cue-card-actions button'));
+            btns.find(b => b.textContent === 'Hide').click();
+            btns.find(b => b.textContent === 'Reveal All').click();
+        })()""")
+        cue_texts = cdp.eval("Array.from(document.querySelectorAll('#vm-practice .vp-cue-text')).map(el => el.textContent)")
+        self.assertEqual(cue_texts, ["Timed synthetic line.", "Second practice line."])
+
+        # Repeat Cue mode: wraps back to cue 1 start when reaching/exceeding cue 1 end
+        cdp.eval("""(() => {
+            const v = document.getElementById('vm-video');
+            v.pause();
+            v.currentTime = 0.2;
+            const btns = Array.from(document.querySelectorAll('#vm-practice .vp-cue-group button'));
+            btns.find(b => b.textContent === 'Repeat Cue').click();
+        })()""")
+        self.assertEqual(cdp.eval("document.querySelector('#vm-practice .vp-status').textContent"), "Repeating cue 1/2")
+        cdp.eval("""(() => {
+            const v = document.getElementById('vm-video');
+            v.currentTime = 0.9;
+            v.dispatchEvent(new Event('timeupdate'));
+        })()""")
+        _wait_until(cdp, "document.getElementById('vm-video').currentTime < 0.8", timeout=3.0)
+
+        # A-B loop: Set A at 1.0s, Set B at 2.5s -> wraps back to ~1.0s when >= 2.5s
+        cdp.eval("""(() => {
+            const v = document.getElementById('vm-video');
+            const btns = Array.from(document.querySelectorAll('#vm-practice .vp-ab-group button'));
+            v.currentTime = 1.0;
+            btns.find(b => b.textContent === 'Set A').click();
+            v.currentTime = 2.5;
+            btns.find(b => b.textContent === 'Set B').click();
+        })()""")
+        ab_state = cdp.eval("""(() => {
+            const btns = Array.from(document.querySelectorAll('#vm-practice .vp-ab-group button'));
+            const loopBtn = btns.find(b => b.textContent === 'A–B Loop');
+            return {
+                pressed: loopBtn?.getAttribute('aria-pressed'),
+                readout: document.querySelector('#vm-practice .vp-readout')?.textContent,
+                t: document.getElementById('vm-video').currentTime,
+            };
+        })()""")
+        self.assertEqual(ab_state["pressed"], "true", ab_state)
+        self.assertTrue(cdp.eval("""(() => {
+            const buttons = Array.from(document.querySelectorAll('#vm-practice .vp-ab-group button'));
+            document.getElementById('vm-video').currentTime = 2.4;
+            buttons.find(b => b.textContent === 'Set B').click();
+            return buttons.some(b => b.getAttribute('aria-pressed') === 'true');
+        })()"""))
+        self.assertEqual(ab_state["readout"], "A 0:01 · B 0:02", ab_state)
+        self.assertLess(ab_state["t"], 1.5, ab_state)
+        cdp.eval("""(() => {
+            const v = document.getElementById('vm-video');
+            v.currentTime = 2.6;
+            v.dispatchEvent(new Event('timeupdate'));
+        })()""")
+        _wait_until(cdp, "document.getElementById('vm-video').currentTime < 1.5", timeout=3.0)
+
+        # Shadowing mode: plays cue 1, auto-pauses at cue 1 end (0.8s), then advances to cue 2
+        cdp.eval("document.getElementById('vm-video').currentTime = 0.4; true")
+        cdp.send("Runtime.evaluate", {
+            "expression": """(() => {
+                const btns = Array.from(document.querySelectorAll('#vm-practice .vp-cue-group button'));
+                btns.find(b => b.textContent === 'Shadowing').click();
+            })()""",
+            "userGesture": True,
+        })
+        _wait_until(
+            cdp,
+            "document.querySelector('#vm-practice .vp-status')?.textContent.startsWith('Shadowing: repeat') && document.getElementById('vm-video').paused",
+            timeout=5.0,
+        )
+        _wait_until(
+            cdp,
+            "document.querySelector('#vm-practice .vp-status')?.textContent === 'Shadowing cue 2/2' && document.getElementById('vm-video').currentTime >= 1.0 && !document.getElementById('vm-video').paused",
+            timeout=5.0,
+        )
+
+        # Close modal while shadowing is running -> stays closed and does not resume
+        cdp.eval("document.getElementById('vm-close').click(); true")
+        cdp.drain(0.5)
+        closed_state = cdp.eval("""(() => {
+            const modal = document.getElementById('video-modal');
+            const host = document.getElementById('vm-practice');
+            const v = document.getElementById('vm-video');
+            return {
+                modalHidden: modal.classList.contains('hidden'),
+                hostHidden: host.classList.contains('hidden'),
+                hostChildren: host.childElementCount,
+                paused: v.paused,
+                t: v.currentTime,
+            };
+        })()""")
+        self.assertEqual(
+            closed_state,
+            {"modalHidden": True, "hostHidden": True, "hostChildren": 0, "paused": True, "t": 0},
+            closed_state,
+        )
 
         cdp.drain(0.2)
         self.assertEqual(cdp.js_errors, [], f"JS errors: {cdp.js_errors}")

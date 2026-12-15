@@ -1,0 +1,111 @@
+.curtains-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.curtains-layer.is-loading {
+  background: #1a2230;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+}
+
+.curtain-retry {
+  max-width: 90%;
+  white-space: normal;
+  padding: 10px;
+}
+
+.curtain-guard {
+  position: absolute;
+  background: #1a2230;
+  pointer-events: auto;
+}
+
+.curtains-layer.is-editing {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.curtains-layer.is-pending {
+  cursor: wait;
+}
+
+.curtain-item {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  touch-action: none;
+  border-radius: 3px;
+}
+
+#viewer.selecting-pdf-text .curtain-item,
+#viewer:not(.tool-cursor) .curtains-layer:not(.is-editing) .curtain-item {
+  pointer-events: none;
+}
+
+.curtain-item.is-closed {
+  background: #1a2230;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.curtain-item.is-open {
+  background: transparent;
+  border: 2px dashed rgba(90, 169, 255, 0.85);
+}
+
+.curtains-layer.is-editable .curtain-item {
+  cursor: pointer;
+}
+
+.curtains-layer.is-editing .curtain-item {
+  cursor: grab;
+}
+
+.curtains-layer.is-editing .curtain-item.is-dragging {
+  cursor: grabbing;
+}
+
+.curtain-del {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(18, 24, 34, 0.92);
+  color: #ffb4b4;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.curtains-layer.is-editing .curtain-del {
+  display: inline-flex;
+}
+
+.curtain-del:hover {
+  background: rgba(180, 40, 50, 0.92);
+  color: #fff;
+}
+
+.curtain-draft {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 2px dashed rgba(90, 169, 255, 0.95);
+  background: rgba(90, 169, 255, 0.14);
+  border-radius: 3px;
+}
