@@ -14,6 +14,8 @@
   <link rel="stylesheet" href="/static/vocabulary.css">
   <link rel="stylesheet" href="/static/lesson_plan.css">
   <link rel="stylesheet" href="/static/live_lesson.css">
+  <link rel="stylesheet" href="/static/reader.css">
+  <link rel="stylesheet" href="/static/palette.css">
 </head>
 <body>
   <header id="topbar">
@@ -96,9 +98,9 @@
     </button>
 
     <div class="tb-right">
-      <button id="level-search-btn" class="mode-btn" title="Search books and transcripts (/)" aria-controls="level-search">Find</button>
-      <button id="vocabulary-btn" class="mode-btn" title="Open vocabulary or save selected text" aria-controls="vocabulary-modal">Words</button>
-      <button id="plan-btn" class="mode-btn hidden" title="Lesson plan for this level" aria-controls="plan-modal">Plan</button>
+      <button id="level-search-btn" class="mode-btn" title="Search books and transcripts (/)" aria-controls="level-search"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6"/></svg><span class="tool-label">Find</span></button>
+      <button id="vocabulary-btn" class="mode-btn" title="Open vocabulary or save selected text" aria-controls="vocabulary-modal"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M6 3h14v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3M4 16h16M9 3v8l3-2 3 2V3"/></svg><span class="tool-label">Words</span></button>
+      <button id="plan-btn" class="mode-btn hidden" title="Lesson plan for this level" aria-controls="plan-modal"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM8 8l1 1 2-2m2 1h3m-8 5 1 1 2-2m2 1h3"/></svg><span class="tool-label">Plan</span></button>
       <button id="profile-btn" class="icon-btn profile-btn" title="Profile">
         <span class="profile-dot" aria-hidden="true"></span>
         <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -116,19 +118,19 @@
     <div id="workspace">
       <div id="draw-toolbar" class="draw-toolbar">
         <div class="seg" id="tool-modes" role="group" aria-label="Tool">
-          <button data-tool="cursor" class="active" title="Cursor — select & drag pins/text (V)">Cursor</button>
-          <button data-tool="pen" title="Pen — freehand draw (P)">Pen</button>
-          <button data-tool="highlighter" title="Highlighter (H)">Highlighter</button>
-          <button data-tool="eraser" title="Eraser — remove strokes (E)">Eraser</button>
-          <button data-tool="text" title="Text box — click page to type (T)">Text</button>
+          <button data-tool="cursor" class="active" title="Cursor — select & drag pins/text (V)"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M4 3l16 10-7 1-3 7z"/></svg><span class="tool-label">Cursor</span></button>
+          <button data-tool="pen" title="Pen — freehand draw (P)"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4"/></svg><span class="tool-label">Pen</span></button>
+          <button data-tool="highlighter" title="Highlighter (H)"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="m5 14 10-11 6 6-11 10zm1 3-3 3h6m-7 2h13"/></svg><span class="tool-label">Highlighter</span></button>
+          <button data-tool="eraser" title="Eraser — remove strokes (E)"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="m3 14 12-12 7 7-12 12H9zm5-5 8 8m-6 4h12"/></svg><span class="tool-label">Eraser</span></button>
+          <button data-tool="text" title="Text box — click page to type (T)"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M4 7V4h16v3m-8-3v16m-4 0h8"/></svg><span class="tool-label">Text</span></button>
         </div>
         <div class="seg lesson-tools" role="group" aria-label="Lesson tools">
-          <button id="lesson-curtains" aria-pressed="false" title="Drag to cover an area. Click a cover to reveal it.">Curtains</button>
-          <button id="curtain-show" class="hidden">Reveal all</button>
-          <button id="curtain-hide" class="hidden">Cover all</button>
-          <button id="lesson-laser" aria-pressed="false">Laser</button>
-          <button id="lesson-spotlight" aria-pressed="false">Spotlight</button>
-          <button id="lesson-timer-toggle" aria-pressed="false" aria-controls="lesson-timer">Timer</button>
+          <button id="lesson-curtains" aria-pressed="false" title="Drag to cover an area. Click a cover to reveal it."><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 5v14M17 5v14M3 12h4m10 0h4"/></svg><span class="tool-label">Curtains</span></button>
+          <button id="curtain-show" class="hidden" title="Reveal all"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg><span class="tool-label">Reveal all</span></button>
+          <button id="curtain-hide" class="hidden" title="Cover all"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M3 3l18 18M2 12q4 7 12 6M8 6q8-2 14 6l-3 4"/></svg><span class="tool-label">Cover all</span></button>
+          <button id="lesson-laser" aria-pressed="false" title="Laser"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="m5 19 9-9 2 2-9 9zM17 7l4-4M13 6V2m5 9h4"/></svg><span class="tool-label">Laser</span></button>
+          <button id="lesson-spotlight" aria-pressed="false" title="Spotlight"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><span class="tool-label">Spotlight</span></button>
+          <button id="lesson-timer-toggle" aria-pressed="false" aria-controls="lesson-timer" title="Timer"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M20 14a8 8 0 1 1-16 0 8 8 0 1 1 16 0M9 2h6m-3 0v3m0 9 3-4m3-2 2-2"/></svg><span class="tool-label">Timer</span></button>
         </div>
         <div class="colors" id="tool-colors" role="group" aria-label="Colour">
           <button data-color="#ef4444" style="--c:#ef4444" class="color-swatch" title="Red"></button>
@@ -142,14 +144,20 @@
           <button data-size="L" title="Large">L</button>
         </div>
         <div class="seg" id="tool-actions" role="group" aria-label="Edit">
-          <button id="undo-btn" title="Undo last stroke (Ctrl+Z)">Undo</button>
-          <button id="clear-btn" title="Clear annotations on this page">Clear Page</button>
-          <button id="restore-pins" title="Restore missing and moved built-in markers on the current page">Restore Pins</button>
+          <button id="undo-btn" title="Undo last stroke (Ctrl+Z)"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M3 11h11q7 0 7 8"/></svg><span class="tool-label">Undo</span></button>
+          <button id="clear-btn" title="Clear annotations on this page"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/></svg><span class="tool-label">Clear Page</span></button>
+          <button id="restore-pins" title="Restore missing and moved built-in markers on the current page"><svg class="ef-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M10 9h5l-1 4 2 2H9l2-2zm2 6v3"/></svg><span class="tool-label">Restore Pins</span></button>
         </div>
       </div>
 
+      <div role="status" id="repeat-feedback"></div>
       <div id="workspace-panes">
-        <div id="lesson-timer" class="hidden"></div>
+        <div id="main-pane">
+          <div id="reader-head" role="group" aria-label="Main book controls"></div>
+          <div id="reader-surface">
+            <div id="lesson-timer" class="hidden"></div>
+            <div id="pin-hint" class="hidden"></div>
+            <button id="back-btn" class="back-btn hidden" title="Return to the page you jumped from">↩ Back</button>
         <section id="viewer">
           <div id="draft-banner" class="draft-banner hidden" role="region" aria-label="Unsaved drawing draft">
             <div class="draft-banner-main">
@@ -174,6 +182,8 @@
           <div id="pages"></div>
           <div id="viewer-status" role="status" class="muted"></div>
         </section>
+          </div>
+        </div>
 
         <div id="split-handle" class="split-handle hidden" title="Drag to resize the split panes"></div>
 
@@ -202,8 +212,6 @@
           <div id="split-viewer"><div id="split-pages"></div></div>
         </section>
 
-        <div id="pin-hint" class="hidden"></div>
-        <button id="back-btn" class="back-btn hidden" title="Return to the page you jumped from">↩ Back</button>
       </div>
     </div>
 
@@ -231,15 +239,12 @@
           <div id="bms-list" class="bms-list"></div>
         </div>
       </div>
-      <!-- Gate 14-Fix: the audio player is part of the side panel, pinned to its
-           bottom.  Three stacked rows (title+close / native player / speeds) so
-           nothing ever spills over the sidebar's right edge. -->
       <footer id="audio-bar" class="hidden">
         <div id="ab-head">
           <button id="ab-mini-play" class="icon-btn ab-mini-only" title="Play / Pause">▶</button>
           <div id="ab-title" class="muted">No track selected</div>
           <button id="ab-loop" aria-pressed="false" title="A–B phrase repeat: click to mark A">A–B</button>
-          <button id="ab-repeat" aria-pressed="false" title="Repeat this recording">Repeat</button>
+          <button id="ab-repeat" aria-pressed="false" aria-keyshortcuts="R" title="Repeat this recording (R)">Repeat</button>
           <button id="audio-minimize" class="icon-btn" title="Minimize audio player" aria-expanded="true" aria-controls="ab-audio ab-speeds">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
@@ -316,7 +321,7 @@
         </div>
       </details>
       <div class="modal-footer">
-        <span class="muted">English File Local Player <span class="app-ver">v1.3.8</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.9</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
       </div>
     </div>
   </div>
@@ -367,7 +372,7 @@
         <div id="profiles-admin-err" class="setup-error hidden"></div>
       </div>
       <div class="modal-footer">
-        <span class="muted">English File Local Player <span class="app-ver">v1.3.8</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
+        <span class="muted">English File Local Player <span class="app-ver">v1.3.9</span> · <a class="app-gh" href="https://github.com/simpIeguy/english-file-local-player/releases" target="_blank" rel="noopener noreferrer">GitHub / Check Releases</a></span>
       </div>
     </div>
   </div>
@@ -434,6 +439,7 @@
         <div class="help-item"><kbd>T</kbd><span>Text note on page</span></div>
         <div class="help-item"><kbd>Ctrl+Z</kbd><span>Undo last stroke</span></div>
         <div class="help-item"><kbd>Space</kbd><span>Play / Pause active audio</span></div>
+        <div class="help-item"><kbd>R</kbd><span>Repeat active recording on / off</span></div>
         <div class="help-item"><kbd>←</kbd> / <kbd>→</kbd><span>Previous / Next page</span></div>
         <div class="help-item"><kbd>F8</kbd><span>Start or exit presentation</span></div>
         <div class="help-item"><kbd>/</kbd><span>Search this level</span></div>
@@ -441,7 +447,7 @@
         <div class="help-item"><kbd>Ctrl+Wheel</kbd><span>Smooth zoom (75%–400%)</span></div>
         <div class="help-item"><kbd>Esc</kbd><span>Close dialog / exit edit / reset to Cursor</span></div>
       </div>
-      <p class="help-tip muted">Tip: Audio, Video &amp; Jump pins work with any tool active. Hold <b>Ctrl</b> when clicking a <b>↪ p.XX</b> pin to open it in Split-View.</p>
+      <p class="help-tip muted">Click a <b>↪ p.XX</b> pin to jump in the main book. Use <b>Back</b> to return. <b>Ctrl+click</b> or <b>⌘+click</b> opens the page in the second pane instead.</p>
     </div>
   </div>
 

@@ -9,7 +9,7 @@
  *     timer.close();   // stop + reset on presentation exit
  *
  * The parent must supply a wrapper element (e.g. <div id="lesson-timer">) placed
- * inside #workspace-panes. This module only mounts its panel into that element;
+ * inside #reader-surface. This module only mounts its panel into that element;
  * it never touches the container's visibility, imports or global state.
  *
  * Timing is deadline based (Date.now() anchored) so the countdown stays correct

@@ -40,6 +40,37 @@ def _build_split_library(root: Path) -> None:
             doc.save(lvl_dir / fname)
 
 
+def _prepare_library(src_root, data_dir):
+    _build_split_library(src_root)
+    (data_dir / "manifests").mkdir(parents=True, exist_ok=True)
+    json_files.write_json(
+        data_dir / "manifests" / "05_intermediate_plus.json",
+        {
+            "level_id": "05_intermediate_plus",
+            "display_name": "Intermediate Plus",
+            "folder_name": "05. Intermediate Plus",
+            "books": {
+                "sb": {"rel_path": "05. Intermediate Plus/Student's Book.pdf", "pages": 4},
+                "wb": {"rel_path": "05. Intermediate Plus/Workbook.pdf", "pages": 4},
+                "tg": {"rel_path": "05. Intermediate Plus/Teacher's Guide.pdf", "pages": 4},
+            },
+            "units": [
+                {
+                    "unit_id": "1A",
+                    "title": "Synthetic Unit",
+                    "sb_page_start": 1,
+                    "sb_page_end": 4,
+                    "wb_page_start": 1,
+                    "audio_ids": [],
+                    "video_ids": [],
+                }
+            ],
+            "audio": [],
+            "video": [],
+        },
+    )
+
+
 class SplitRelayoutTests(unittest.TestCase):
     def setUp(self):
         chrome = _find_browser()
@@ -52,37 +83,10 @@ class SplitRelayoutTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def _start_session(self, *, classroom=False):
+    def _start_session(self, *, classroom=False, prepare=_prepare_library):
         src_root = self.tmp / "lib"
-        _build_split_library(src_root)
         data_dir = self.tmp / "data"
-        (data_dir / "manifests").mkdir(parents=True, exist_ok=True)
-        json_files.write_json(
-            data_dir / "manifests" / "05_intermediate_plus.json",
-            {
-                "level_id": "05_intermediate_plus",
-                "display_name": "Intermediate Plus",
-                "folder_name": "05. Intermediate Plus",
-                "books": {
-                    "sb": {"rel_path": "05. Intermediate Plus/Student's Book.pdf", "pages": 4},
-                    "wb": {"rel_path": "05. Intermediate Plus/Workbook.pdf", "pages": 4},
-                    "tg": {"rel_path": "05. Intermediate Plus/Teacher's Guide.pdf", "pages": 4},
-                },
-                "units": [
-                    {
-                        "unit_id": "1A",
-                        "title": "Synthetic Unit",
-                        "sb_page_start": 1,
-                        "sb_page_end": 4,
-                        "wb_page_start": 1,
-                        "audio_ids": [],
-                        "video_ids": [],
-                    }
-                ],
-                "audio": [],
-                "video": [],
-            },
-        )
+        prepare(src_root, data_dir)
         json_files.write_json(data_dir / "app_settings.json", {"source_root": str(src_root)})
         port = _free_port(19110)
         env = dict(
@@ -145,6 +149,66 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         state["cdp"] = cdp
         return cdp
 
+    def test_split_jump_keeps_reference_and_back(self):
+        def beginner(root, data):
+            # Real shipped Beginner pin and offsets, blank synthetic PDFs.
+            folder = root / "01. Beginner"
+            folder.mkdir(parents=True)
+            books = {}
+            for book, pages in (("sb", 138), ("tg", 8), ("wb", 8)):
+                with pymupdf.open() as pdf:
+                    for _ in range(pages):
+                        pdf.new_page()
+                    path = folder / (book + ".pdf")
+                    pdf.save(path)
+                books[book] = dict(rel_path=path.relative_to(root).as_posix(), pages=pages)
+            (data / "manifests").mkdir(parents=True)
+            json_files.write_json(data / "manifests/01_beginner.json", dict(
+                level_id="01_beginner", display_name="Beginner", folder_name=folder.name,
+                books=books, audio=[], video=[], units=[dict(
+                    unit_id="7B", title="Fixture", sb_page_start=45, sb_page_end=46,
+                    tg_page_start=2, wb_page_start=2, audio_ids=[], video_ids=[])]))
+
+        c = self._start_session(prepare=beginner)
+        _wait_until(c, "document.querySelector('#profiles-close')?.offsetWidth > 0")
+        c.eval("window.q = s => document.querySelector(s)")
+        c.eval("q('#profiles-close').click()")
+        _wait_until(c, "q('#pages img')?.naturalWidth > 0")
+        c.eval("q('#split-toggle').click()")
+        c.eval("q('#page-input').value=44; q('#page-input').dispatchEvent(new Event('change'))")
+        pin = "q('#pages .pin-jump')"
+        for width, book in ((1280, "tg"), (390, "wb")):
+            c.send("Emulation.setDeviceMetricsOverride", dict(
+                width=width, height=800, deviceScaleFactor=1, mobile=False))
+            c.eval(f"""q('#split-book [data-book={book}]').click();
+                q('#split-page').value=5; q('#split-page').dispatchEvent(new Event('change'))""")
+            reference = (f"q('#split-book [data-book={book}].active') && "
+                         "q('#split-page').value==='5' && q('#split-auto.active')")
+            _wait_until(c, f"{reference} && {pin}?.textContent.includes('104')")
+            _wait_until(c, "q('#pages img')?.naturalWidth > 0 && !q('#pages .curtains-layer.is-loading')")
+            if width == 1280:
+                pos = c.eval(f"""(() => {{
+                    const pin = {pin};
+                    pin.scrollIntoView({{block:'center', inline:'center'}});
+                    const r = pin.getBoundingClientRect();
+                    return {{x:r.left+r.width/2, y:r.top+r.height/2}};
+                }})()""")
+                for event in ("mousePressed", "mouseReleased"):
+                    c.send("Input.dispatchMouseEvent", dict(type=event, button="left", clickCount=1, **pos))
+            else:
+                c.eval(f"{pin}.click()")
+            self.assertEqual(c.eval("q('#page-input').value"), "104")
+            _wait_until(c, "q('#pages img')?.naturalWidth > 0 && document.querySelectorAll('#pages .pin-audio').length === 4")
+            self.assertTrue(c.eval(f"!!({reference})"))
+            _wait_until(c, "q('#back-btn:not(.hidden)')?.textContent.includes('44')")
+            c.eval("q('#back-btn').click()")
+            _wait_until(c, f"q('#page-input').value==='44' && {pin} && !!({reference})")
+        c.eval(f"{pin}.dispatchEvent(new MouseEvent('click', {{ctrlKey:true}}))")
+        _wait_until(c, "q('#split-book [data-book=sb].active') && q('#split-page').value==='104'")
+        self.assertEqual(c.eval("q('#page-input').value"), "44")
+        self.assertFalse(c.js_errors)
+        self.assertFalse(c.failed_reqs)
+
     def test_live_classroom_two_browsers(self):
         teacher = self._start_session(classroom=True)
         _wait_until(teacher, "document.querySelector('#profiles-modal:not(.hidden) #profiles-close')?.offsetWidth > 0")
@@ -179,7 +243,7 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         _wait_until(student, "document.querySelector('.ll-page-img').currentSrc.includes('/page/2?')")
         self.assertFalse(student.eval("!!document.querySelector('.ll-curtain')"))
         self.assertEqual(student.eval("document.querySelector('#pages .page-wrap').dataset.page"), "1")
-        teacher.eval("document.querySelector('#topbar [data-book=tg]').click()")
+        teacher.eval("document.querySelector('#book-toggle [data-book=tg]').click()")
         _wait_until(student, "document.querySelector('.ll-empty').offsetWidth > 0")
         self.assertEqual(teacher.eval("document.querySelector('#live-btn').getAttribute('aria-pressed')"), "false")
         student.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape"})
@@ -232,7 +296,13 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
                 cdp.eval("document.querySelector('#topbar-more').click()")
             _wait_until(cdp, "document.querySelector('#zoom-value').offsetWidth > 0")
             for value, key in (("213", "Enter"), ("350", "Escape"), ("401", "blur")):
-                cdp.eval(f"{zoom}.focus()")
+                pos = cdp.eval(f"""(() => {{
+                    const r = {zoom}.getBoundingClientRect();
+                    return {{x:r.left+r.width/2, y:r.top+r.height/2}};
+                }})()""")
+                for event in ("mousePressed", "mouseReleased"):
+                    cdp.send("Input.dispatchMouseEvent", dict(type=event, button="left", clickCount=1, **pos))
+                _wait_until(cdp, f"document.activeElement === {zoom}")
                 cdp.send("Input.insertText", {"text": value})
                 if key == "blur":
                     cdp.eval(f"{zoom}.blur()")

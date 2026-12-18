@@ -136,6 +136,8 @@ class PortableLauncherAndOfflineTests(unittest.TestCase):
                 [n.split("/docs/revision/")[-1] for n in names if "/docs/revision/" in n],
                 ["CHANGELOG.md"],
             )
+            for sheet in ("palette.css", "reader.css"):
+                self.assertTrue(any(n.endswith(f"/web/{sheet}") for n in names), sheet)
             for module in ("curtains", "lesson_pointer", "lesson_timer", "video_practice",
                            "level_search", "vocabulary", "lesson_plan", "live_lesson"):
                 for ext in ("js", "css"):
@@ -554,7 +556,8 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         self.assertLess(tools_ready_ms, 10000.0)
 
         # Activate Pen drawing & verify touch-action: none protects against page scroll
-        cdp.eval("document.getElementById('draw-toggle').click(); document.querySelector('#tool-modes button[data-tool=\"pen\"]').click(); true")
+        cdp.eval("if (!document.getElementById('draw-toolbar').offsetWidth) document.getElementById('draw-toggle').click()")
+        cdp.eval("document.querySelector('#tool-modes button[data-tool=\"pen\"]').click(); true")
         _wait_until(cdp, "document.querySelector('.page-wrap')?.classList.contains('drawing')")
         touch_action = cdp.eval("getComputedStyle(document.querySelector('.page-wrap.drawing .annotation-layer')).touchAction")
         self.assertEqual(touch_action, "none", f"Expected touch-action: none while drawing, got {touch_action!r}")
@@ -645,6 +648,13 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "code": "F8", "key": "F8"})
         _wait_until(cdp, "document.getElementById('present-audio').offsetWidth > 0")
         self.assertTrue(cdp.eval("document.getElementById('topbar').scrollWidth <= innerWidth"))
+        for enabled, held in (("true", False), ("true", True), ("false", False)):
+            cdp.send("Input.dispatchKeyEvent", {
+                "type": "keyDown", "code": "KeyR", "key": "к", "autoRepeat": held,
+            })
+            self.assertTrue(cdp.eval(f"document.getElementById('ab-audio').loop === {enabled}"
+                                     f" && document.getElementById('ab-repeat').getAttribute('aria-pressed') === '{enabled}'"))
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "code": "KeyR", "key": "к"})
         for paused in ("true", "false"):
             cdp.send("Runtime.evaluate", {
                 "expression": "document.getElementById('present-audio').click()", "userGesture": True,
@@ -657,6 +667,56 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         self.assertTrue(cdp.eval("JSON.parse(localStorage.ef_state_v3).sidebarCollapsed"))
         self.assertTrue(cdp.eval("document.getElementById('sidebar').classList.contains('collapsed')"))
         self.assertFalse(cdp.eval("document.body.classList.contains('presenting')"))
+        self.assertEqual(cdp.js_errors, [])
+
+    def test_audio_pin_keeps_reader_position_and_space_pauses(self):
+        *_, cdp, _ = self._start_synthetic_session("pin_audio", with_audio=True)
+        _wait_until(cdp, "!!document.querySelector('#tab-audio .audio-card button')")
+        pin_id = cdp.eval("""(async () => (await (await fetch('/api/pins', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({level_id:'05_intermediate_plus', book:'sb', page:1,
+                x:.3, y:.25, media_type:'audio', media_id:'sb_1.1', label:'1.1'})
+        })).json()).id)()""")
+        self.assertIsInstance(pin_id, int)
+        cdp.send("Page.reload")
+        _wait_until(cdp, f"""!!document.querySelector('.pin-audio[data-pin-id="{pin_id}"]')""")
+        cdp.eval(f"""window.badge=document.querySelector('.pin-audio[data-pin-id="{pin_id}"]');
+            window.player=document.querySelector('#ab-audio'); player.muted=true;
+            if (!document.body.classList.contains('sidebar-collapsed'))
+                document.querySelector('#sidebar-toggle-btn').click(); true""")
+        for width in (1280, 390):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width":width, "height":800, "deviceScaleFactor":1, "mobile":False})
+            _wait_until(cdp, """document.querySelector('#viewer').offsetWidth ===
+                innerWidth - (innerWidth > 960 ? document.querySelector('#draw-toolbar').offsetWidth : 0)""")
+            cdp.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+            x, y, w = cdp.eval("""(() => {
+                const r=badge.getBoundingClientRect();
+                return [r.x+r.width/2,r.y+r.height/2,document.querySelector('#viewer').clientWidth]
+            })()""")
+            for kind in ("mousePressed", "mouseReleased"):
+                cdp.send("Input.dispatchMouseEvent", {"type":kind, "x":x, "y":y,
+                         "button":"left", "clickCount":1})
+            _wait_until(cdp, "!player.paused && player.currentTime > .1")
+            self.assertTrue(cdp.eval("document.body.classList.contains('sidebar-collapsed')"))
+            self.assertEqual(cdp.eval("document.querySelector('#viewer').clientWidth"), w)
+            self.assertTrue(cdp.eval("document.activeElement === badge"))
+            for paused in ("true", "false", "true"):
+                for kind in ("keyDown", "keyUp"):
+                    cdp.send("Input.dispatchKeyEvent", {"type":kind, "code":"Space",
+                             "key":" ", "windowsVirtualKeyCode":32})
+                _wait_until(cdp, f"player.paused === {paused}")
+            self.assertTrue(cdp.eval("player.currentTime > 0"))
+            cdp.eval("""window.restarts = 0;
+                player.onemptied = player.onloadstart = () => window.restarts++;
+                player.currentTime = 3; true""")
+            _wait_until(cdp, "!player.seeking && player.currentTime >= 2.9")
+            for kind in ("keyDown", "keyUp"):
+                cdp.send("Input.dispatchKeyEvent", {"type":kind, "code":"Enter",
+                         "key":"Enter", "windowsVirtualKeyCode":13, "text":"\r" if kind == "keyDown" else ""})
+            _wait_until(cdp, "!player.paused && player.currentTime > .1 && player.currentTime < 2")
+            self.assertEqual(cdp.eval("window.restarts"), 0)
+            cdp.eval("player.pause()")
         self.assertEqual(cdp.js_errors, [])
 
     def test_audio_focus_keeps_arrows_on_player(self):
@@ -694,21 +754,25 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
             dbg = cdp.eval("(() => { const a = document.getElementById('ab-audio'); return {src: a.src, rs: a.readyState, ns: a.networkState, dur: a.duration, err: a.error && {c: a.error.code, m: a.error.message}, status: document.getElementById('viewer-status')?.textContent}; })()")
             raise AssertionError(f"Audio did not load: {dbg}, failed_reqs={cdp.failed_reqs}, js_errors={cdp.js_errors}")
 
-        # Compact layout check inside 360px sidebar (zero overflow, 6 speed btns on 1 row)
+        # The player belongs to the sidebar and never consumes the book's height.
         layout = cdp.eval("""(() => {
-            const sb = document.getElementById('sidebar').getBoundingClientRect();
+            const bar = document.getElementById('audio-bar').getBoundingClientRect();
+            const side = document.getElementById('sidebar').getBoundingClientRect();
             const head = document.getElementById('ab-head');
             const loopBtn = document.getElementById('ab-loop');
             const speeds = Array.from(document.querySelectorAll('#ab-speeds button'));
             const ys = new Set(speeds.map((b) => Math.round(b.getBoundingClientRect().top)));
             return {
                 headOverflow: head.scrollWidth > Math.ceil(head.clientWidth) + 1,
-                loopRightOk: loopBtn.getBoundingClientRect().right <= Math.ceil(sb.right),
+                loopRightOk: loopBtn.getBoundingClientRect().right <= Math.ceil(bar.right),
+                docked: bar.width > 0 && bar.left >= side.left && bar.right <= side.right &&
+                        bar.bottom <= side.bottom && bar.top > side.top,
                 speedsCount: speeds.length,
                 speedsSingleRow: ys.size === 1,
             };
         })()""")
         self.assertFalse(layout["headOverflow"], layout)
+        self.assertTrue(layout["docked"], layout)
         self.assertTrue(layout["loopRightOk"] and layout["speedsCount"] == 6 and layout["speedsSingleRow"], layout)
 
         # Set A at 1.2s -> Set B at 3.5s -> loops back to A when >= B -> clears cleanly -> resets on track switch
@@ -747,6 +811,61 @@ uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["EF_PORT"]), log_l
         cdp.drain(0.2)
         self.assertEqual(cdp.js_errors, [], f"JS errors: {cdp.js_errors}")
         self.assertEqual(cdp.failed_reqs, [], f"Failed HTTP reqs: {cdp.failed_reqs}")
+
+    def test_video_practice_size(self):
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg is required to generate the synthetic video fixture")
+        clip = self.tmp / "layout.mp4"
+        subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=s=320x180:r=15", "-t", "20", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", str(clip)], check=True, timeout=20)
+        _, _, _, c, _ = self._start_synthetic_session("practice-size", video=clip)
+        _wait_until(c, "document.querySelector('#pages img')?.naturalWidth > 0")
+        c.eval("document.querySelector('[data-tab=video]').click()")
+        _wait_until(c, "document.querySelectorAll('#tab-video .video-card').length === 5")
+        c.send("Runtime.evaluate", {"userGesture": True, "expression":
+            "document.querySelectorAll('#tab-video .video-card')[2].querySelector('.mini').click()"})
+        _wait_until(c, "document.querySelector('#vm-video').currentTime > 0")
+        measure = """(() => {
+            const box = document.querySelector('#video-modal .modal-box');
+            const v = document.querySelector('#vm-video');
+            return {height:v.getBoundingClientRect().height, box:box.offsetHeight,
+                    overflow:box.scrollHeight - box.clientHeight, paused:v.paused};
+        })()"""
+        toggle = "document.querySelector('#vm-practice-btn').click()"
+        for w, h in ((1280, 720), (1920, 1080), (1024, 540), (390, 720)):
+            c.send("Emulation.setDeviceMetricsOverride", dict(
+                width=w, height=h, deviceScaleFactor=1, mobile=False))
+            before = c.eval(measure)
+            c.eval(toggle)
+            after = c.eval(measure)
+            print(f"[Practice] {w}x{h}: {before['height']} -> {after['height']}")
+            self.assertFalse(after["paused"])
+            self.assertLessEqual(after["overflow"], 1)
+            if after["height"] < before["height"] - 1:
+                self.assertGreaterEqual(after["box"], h * 0.96 - 1)
+            c.eval(toggle)
+            self.assertAlmostEqual(c.eval(measure)["height"], before["height"], delta=1)
+        # A long transcript stacks under the picture on short landscape screens.
+        c.eval("document.querySelector('#vm-close').click()")
+        c.eval("document.querySelector('#tab-video .video-card .mini').click()")
+        _wait_until(c, "document.querySelector('#vm-video').readyState >= 1")
+        c.eval("document.querySelector('#vm-transcript-btn').click()")
+        c.eval(toggle)
+        for w, h in ((1280, 720), (640, 360)):
+            c.send("Emulation.setDeviceMetricsOverride", dict(
+                width=w, height=h, deviceScaleFactor=1, mobile=False))
+            self.assertGreaterEqual(c.eval(measure)["height"], h * 0.3)
+            self.assertTrue(c.eval("""(() => {
+                const transcript = document.querySelector('#vm-transcript').getBoundingClientRect();
+                const practice = document.querySelector('#vm-practice').getBoundingClientRect();
+                const video = document.querySelector('#vm-video').getBoundingClientRect();
+                return transcript.height > 0 && practice.height > 0 &&
+                       Math.max(video.bottom, transcript.bottom) <= practice.top + 1;
+            })()"""))
+        self.assertFalse(c.js_errors)
+        self.assertFalse(c.failed_reqs)
 
     def test_video_practice_modes_and_layout(self):
         ffmpeg = shutil.which("ffmpeg")

@@ -29,6 +29,17 @@ def _frame(cdp) -> None:
     cdp.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
 
+def _click_center(cdp, selector):
+    x, y = cdp.eval(f"""(() => {{
+        const r = document.querySelector('{selector}').getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+    }})()""")
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.send("Input.dispatchMouseEvent", {
+            "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1,
+        })
+
+
 class ReadingReturnTests(unittest.TestCase):
     setUp = split.SplitRelayoutTests.setUp
     _start_session = split.SplitRelayoutTests._start_session
@@ -140,6 +151,12 @@ class ReadingReturnTests(unittest.TestCase):
             self._wait_ready(cdp)
             _wait_until(cdp, "!document.getElementById('back-btn').classList.contains('hidden')")
             self.assertIn("SB", cdp.eval("document.querySelector('#back-btn').textContent"))
+            # A floating Back button used to intercept clicks on Previous.
+            _frame(cdp)
+            _click_center(cdp, "#prev-page")
+            _wait_until(cdp, "document.querySelector('#pages img')?.alt === 'WB page 2'")
+            _click_center(cdp, "#next-page")
+            _wait_until(cdp, "document.querySelector('#pages img')?.alt === 'WB page 3'")
             if width == 390:
                 self.assertTrue(cdp.eval("document.querySelector('#sidebar').inert"))
                 self.assertFalse(cdp.eval("document.querySelector('#sidebar-backdrop').offsetWidth"))
@@ -157,7 +174,12 @@ class ReadingReturnTests(unittest.TestCase):
             )
 
             # Click #back-btn and verify SB page 1, 300% zoom, scroll restored within 2px, button hidden.
-            cdp.eval("document.getElementById('back-btn').click()")
+            cdp.eval("document.querySelector('#lesson-timer-toggle').click()")
+            _wait_until(cdp, "document.querySelector('.lt-panel')?.offsetWidth > 0")
+            self.assertTrue(cdp.eval("""document.querySelector('.lt-panel').getBoundingClientRect().bottom
+                < document.querySelector('#back-btn').getBoundingClientRect().top"""))
+            _click_center(cdp, "#back-btn")
+            cdp.eval("document.querySelector('#lesson-timer-toggle').click()")
             _wait_until(cdp, """document.querySelector('#book-toggle button[data-book="sb"]')"""
                              """.classList.contains('active') === true""")
             _wait_until(cdp, "document.querySelector('#pages .page-wrap')?.dataset.page === '1'")

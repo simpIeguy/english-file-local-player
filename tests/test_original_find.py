@@ -164,6 +164,8 @@ class OriginalFindTests(unittest.TestCase):
 
             cdp.eval("document.getElementById('vocabulary-btn').click()")
             _wait_until(cdp, _WORDS_VISIBLE)
+            # The dialog appears before the profile's saved words arrive.
+            _wait_until(cdp, "document.querySelector('#vocabulary-modal .vocab-save')?.disabled === false")
             self._assert_no_horizontal_overflow(cdp, f"words open {width}")
 
             cdp.eval(

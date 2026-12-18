@@ -990,7 +990,16 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 .modal-head button { position: relative; z-index: 9999; pointer-events: auto; }
 .modal-box video { position: relative; z-index: 1; width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
 #video-modal .modal-box { max-height: 96vh; overflow-y: auto; }
-#video-modal.practicing video { max-height: 40vh; }
+/* Spend spare dialog height on Practice before shrinking the picture.
+   Keep a usable video on short screens and let the dialog scroll below it. */
+#video-modal.practicing .modal-box { display: flex; flex-direction: column; }
+#video-modal.practicing .modal-box > :not(.vm-content) { flex: none; }
+#video-modal.practicing .vm-content {
+  min-height: min(150px, 30vh);
+  display: flex;
+  flex-direction: column;
+}
+#video-modal.practicing video { min-height: 0; object-fit: contain; }
 .has-transcript .vm-content {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
@@ -1010,10 +1019,20 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+@media (min-width: 721px) {
+  #video-modal.practicing .has-transcript .vm-content {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  #video-modal.practicing .has-transcript :is(video, .vm-transcript) {
+    max-height: min(65vh, 100%);
+  }
+}
 @media (max-width: 720px) {
   .has-transcript .vm-content { grid-template-columns: minmax(0, 1fr); }
   .has-transcript video { max-height: 40vh; }
   .vm-transcript { max-height: 26vh; }
+  #video-modal.practicing .has-transcript .vm-content { flex: none; }
 }
 
 /* ---------------------------------------------------------- library setup */
@@ -1233,7 +1252,7 @@ details summary { cursor: pointer; color: var(--accent); font-size: 12px; user-s
 /* Floating "↩ Back to p.XX" button. */
 #back-btn,
 .back-btn {
-  /* Parked inside #workspace-panes top-left so it never overlaps toolbars or sidebar tabs. */
+  /* Positioned within the main reading surface, outside its scrolling content. */
   position: absolute;
   top: 10px;
   left: 12px;

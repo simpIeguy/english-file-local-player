@@ -193,7 +193,7 @@ const state = {
   size: "M",
   sidebarCollapsed: false,
   sidebarW: 360,
-  drawVisible: false,
+  drawVisible: window.innerWidth > 960,
   splitActive: false,
   splitBook: "tg",
   splitPage: 1,
@@ -343,9 +343,6 @@ function setAudioBar(open) {
   audioBarOpen = !!open;
   el.audioBar.classList.toggle("hidden", !audioBarOpen);
   if (!audioBarOpen) setAudioMinimized(false);
-  // Gate 14-UX: the player now lives at the bottom of the side panel, so a
-  // visible bar always implies an expanded panel.
-  if (audioBarOpen && !presentation) setSidebarCollapsed(false);
 }
 
 function setSidebarCollapsed(collapsed) {
@@ -375,7 +372,7 @@ function applySidebarWidth() {
 /* Gate 6B #6: split panes share the row by flex-grow (both basis 0). */
 function applySplitRatio() {
   state.splitRatio = clamp(Number(state.splitRatio) || 50, 20, 80);
-  el.viewer.style.flexGrow = String(state.splitRatio);
+  $("main-pane").style.flexGrow = String(state.splitRatio);
   el.splitPane.style.flexGrow = String(100 - state.splitRatio);
   relayout();
   if (state.splitActive && !el.pages.children.length) relayoutSplit();
@@ -1426,7 +1423,7 @@ async function onPinActivate(pin, event) {
   }
   if (pin.media_type === "audio") {
     const a = audioById.get(pin.media_id);
-    if (a) playAudio(a);
+    if (a) playAudio(a, { fromPin: true });
     else status("This recording is missing from the index. Check the library and scan it again.");
   } else {
     const v = videoById.get(pin.media_id);
@@ -1435,26 +1432,15 @@ async function onPinActivate(pin, event) {
   }
 }
 
-/* Gate 14B: [↪ p.XXX] jump pins.  Ctrl/Cmd-click (or an already open
- * Split-View) opens the target in the right-hand pane; a plain click records
- * the current page in window._navHistory and moves the left pane. */
+/* Keep plain jumps in the main reader with its pins and Back history.
+ * Only an explicit Ctrl/Cmd-click replaces the reference in Split-View. */
 function jumpToPinPage(pin, event) {
   const match = /^p_(\d+)$/.exec(String(pin.media_id || ""));
   if (!match) return;
   const target = Number(match[1]);
   if (!Number.isFinite(target)) return;
-  const wantsSplit = !presentation && (event?.ctrlKey || event?.metaKey || state.splitActive);
-  if (wantsSplit) {
-    if (state.splitActive) {
-      state.splitBook = state.book;
-      state.splitPage = target;
-      state.splitAuto = false;
-      syncSplitAutoButton();
-      syncSplitBookButtons();
-      renderSplitPages();
-    } else {
-      openSplitAt(state.book, target);
-    }
+  if (!presentation && (event?.ctrlKey || event?.metaKey)) {
+    openSplitAt(state.book, target);
     return;
   }
   // Gate 14-Fix: a *return* pin (a [↪ p.XX] badge that points back up the book,
@@ -1727,23 +1713,35 @@ function cycleAudioABLoop() {
   syncAudioABButton();
 }
 
+let repeatFeedbackTimer;
 function setRepeatTrack(enabled) {
+  clearTimeout(repeatFeedbackTimer);
+  $("repeat-feedback").textContent = "";
   el.abAudio.loop = enabled;
   const button = $("ab-repeat");
   button.classList.toggle("active", enabled);
   button.setAttribute("aria-pressed", String(enabled));
 }
 
-function playAudio(audio) {
+function playAudio(audio, { fromPin = false } = {}) {
   setRepeatTrack(false);
   clearAudioABLoop();
   activeAudioId = audio.id;
   el.abTitle.textContent = audio.unit_id ? `${audio.label} · ${audio.unit_id}` : (audio.label || audio.id);
-  el.abAudio.src = mediaUrl(audio.rel_path);
+  const player = el.abAudio;
+  const src = mediaUrl(audio.rel_path) + "?v=" + encodeURIComponent(libraryEpoch);
+  if (player.getAttribute("src") === src && !player.error && player.readyState >= player.HAVE_METADATA) {
+    player.currentTime = 0;
+  } else {
+    player.src = src;
+  }
   el.abAudio.playbackRate = state.audioRate || 1.0;
   el.abAudio.play().catch(() => {});
   hasTrack = true;
-  setAudioMinimized(false);
+  if (!fromPin) {
+    setAudioMinimized(false);
+    if (!presentation && state.sidebarCollapsed) setSidebarCollapsed(false);
+  }
   setAudioBar(true);
   syncActiveAudioCards();
 }
@@ -2039,7 +2037,7 @@ function renderAudioPanel() {
 
     const pin = document.createElement("button");
     pin.className = "pin-btn";
-    pin.textContent = "📌";
+    pin.innerHTML = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 3l7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8 16l-6 6"/></svg>';
     pin.title = "Place this track as a pin on the page";
     on(pin, "click", (e) => { e.stopPropagation(); startPinPlacement("audio", a.id, a.label || a.id); });
     btns.appendChild(pin);
@@ -2147,7 +2145,7 @@ function renderVideoPanel() {
 
     const pin = document.createElement("button");
     pin.className = "pin-btn";
-    pin.textContent = "📌";
+    pin.innerHTML = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 3l7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8 16l-6 6"/></svg>';
     pin.title = "Place this video as a pin on the page";
     on(pin, "click", (e) => { e.stopPropagation(); startPinPlacement("video", v.id, compactVideoLabel(v)); });
     btns.appendChild(pin);
@@ -3672,6 +3670,8 @@ function applyDrawVisibility() {
   el.drawToolbar.classList.toggle("hidden", !state.drawVisible);
   el.drawToggle.classList.toggle("active", state.drawVisible);
   el.drawToggle.setAttribute("aria-pressed", String(state.drawVisible));
+  el.drawToggle.title = state.drawVisible ? "Hide drawing tools" : "Show drawing tools";
+  el.drawToggle.setAttribute("aria-label", el.drawToggle.title);
   document.body.classList.toggle("draw-hidden", !state.drawVisible);
 }
 
@@ -3681,7 +3681,8 @@ const narrowScreen = window.matchMedia("(max-width: 960px)");
 const extraPanel = $("topbar-extra");
 const moreButton = $("topbar-more");
 // Keep the original controls, event handlers and per-book state across layouts.
-const extraControls = ["level-select", "unit-select", "calibrate-btn", "view-toggle",
+const readerControls = ["book-toggle", "page-capsule", "view-toggle", "zoom-capsule"];
+const extraControls = ["book-toggle", "page-capsule", "level-select", "unit-select", "calibrate-btn", "view-toggle",
   "zoom-capsule", "mode-capsule", "live-btn", "profile-btn", "help-btn", "setup-btn", "fs-btn"]
   .map(id => {
     const node = $(id);
@@ -3700,9 +3701,22 @@ function syncCompactBar() {
   const compact = compactScreen.matches && !presentation;
   setExtraOpen(false);
   for (const { node, anchor } of extraControls) {
-    if (compact && (node !== $("zoom-capsule") || narrowScreen.matches)) extraPanel.append(node);
-    else if (node.parentNode === extraPanel) anchor.after(node);
+    if (!narrowScreen.matches && !presentation && readerControls.includes(node.id)) {
+      if (node.parentNode !== $("reader-head")) $("reader-head").append(node);
+    } else if (compact && (narrowScreen.matches
+        ? !["book-toggle", "page-capsule"].includes(node.id)
+        : ["live-btn", "profile-btn", "help-btn", "setup-btn", "fs-btn"].includes(node.id))) {
+      extraPanel.append(node);
+    } else if (node.parentNode !== anchor.parentNode) anchor.after(node);
   }
+  const study = [$("level-search-btn"), $("vocabulary-btn"), $("plan-btn")];
+  // The profile can be in More on phones. Its anchor remains in the header.
+  const target = narrowScreen.matches || presentation
+    ? extraControls.find(({ node }) => node === $("profile-btn")).anchor : $("mode-capsule");
+  target.before(...study);
+  // Keep the toggle above the rail, even when the rail itself is hidden.
+  if (!narrowScreen.matches && !presentation) $("topbar").prepend(el.drawToggle);
+  else el.splitToggle.before(el.drawToggle);
   $("topbar").scrollLeft = 0;
 }
 
@@ -3816,7 +3830,7 @@ function wireEvents() {
     // collapsed caret on this tiny field means "replace the whole draft".
     if (!zoomEntryActive) return;
     const sel = window.getSelection();
-    if (sel && sel.isCollapsed) selectZoomEntry();
+    if (sel?.isCollapsed) sel.selectAllChildren(el.zoomValue);
   });
   on(el.zoomValue, "blur", () => finishZoomEntry(true));
   on(el.zoomValue, "keydown", (e) => {
@@ -4163,7 +4177,7 @@ function wireSplitter() {
     e.preventDefault();
     const vr = el.viewer.getBoundingClientRect();
     const sr = el.splitPane.getBoundingClientRect();
-    const vertical = getComputedStyle(el.viewer.parentElement).flexDirection === "column";
+    const vertical = getComputedStyle($("workspace-panes")).flexDirection === "column";
     drag = {
       id: e.pointerId,
       vertical,
@@ -4184,7 +4198,7 @@ function wireSplitter() {
     const minSize = Math.min(drag.vertical ? 100 : 250, total / 2);
     const mainSize = clamp(drag.mainSize + position - drag.start, minSize, total - minSize);
     state.splitRatio = clamp((mainSize / total) * 100, 20, 80);
-    el.viewer.style.flexGrow = String(state.splitRatio);
+    $("main-pane").style.flexGrow = String(state.splitRatio);
     el.splitPane.style.flexGrow = String(100 - state.splitRatio);
     scheduleRelayout();
   });
@@ -4311,9 +4325,11 @@ function onKeyDown(e) {
       el.bookmarkModal.classList.contains("hidden") && el.profilesModal.classList.contains("hidden") &&
       (!el.nasUnlockModal || el.nasUnlockModal.classList.contains("hidden")) &&
       (!el.helpModal || el.helpModal.classList.contains("hidden"))) {
-    if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
+    const focused = document.activeElement;
+    if (focused?.tagName === "BUTTON" &&
+        !(focused.matches(".pin-audio") && focused.dataset.mediaId === activeAudioId)) return;
     e.preventDefault();
-    toggleActiveAudio();
+    if (!e.repeat) toggleActiveAudio();
     return;
   }
 
@@ -4322,6 +4338,17 @@ function onKeyDown(e) {
     e.preventDefault(); undoLast(); return;
   }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+  if (hasTrack && e.code === "KeyR" && !e.shiftKey) {
+    e.preventDefault();
+    if (!e.repeat) {
+      setRepeatTrack(!el.abAudio.loop);
+      const feedback = $("repeat-feedback");
+      feedback.textContent = el.abAudio.loop ? "Repeat recording on" : "Repeat recording off";
+      repeatFeedbackTimer = setTimeout(() => { feedback.textContent = ""; }, 1300);
+    }
+    return;
+  }
 
   const map = { KeyV: "cursor", KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyT: "text" };
   if (e.code in map) { e.preventDefault(); setTool(map[e.code]); return; }

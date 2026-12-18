@@ -742,6 +742,10 @@ export class PageAnnotations {
       badge.style.left = (pos.x * 100) + "%";
       badge.style.top = (pos.y * 100) + "%";
       badge.dataset.pinId = pin.id;
+      if (pin.media_type === "audio") {
+        badge.dataset.mediaId = pin.media_id;
+        badge.title = "Play from start · Space pauses or resumes the active recording";
+      }
       badge.dataset.mediaType = pin.media_type || "";
       badge.dataset.type = pin.media_type || "";
 

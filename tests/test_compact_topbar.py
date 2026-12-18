@@ -129,6 +129,58 @@ class CompactTopbarTests(unittest.TestCase):
         self.assertEqual(cdp.js_errors, [])
         self.assertEqual(cdp.failed_reqs, [])
 
+    def test_preview_palette_and_pane_controls(self):
+        cdp = self._start_session()
+        self._wait_ready(cdp)
+        cdp.eval("window.q = s => document.querySelector(s); q('#profiles-close').click()")
+        for width in (1440, 1024, 390, 1280):
+            cdp.send("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": 800, "deviceScaleFactor": 1, "mobile": False,
+            })
+            _frame(cdp)
+            if not cdp.eval("q('#draw-toolbar').offsetWidth"):
+                cdp.eval("q('#draw-toggle').click()")
+            _frame(cdp)
+            self.assertTrue(cdp.eval("""(() => {
+                const rail = q('#draw-toolbar').getBoundingClientRect();
+                const viewer = q('#viewer').getBoundingClientRect();
+                if (innerWidth <= 960) return rail.bottom <= viewer.top &&
+                    q('#topbar').contains(q('#page-capsule'));
+                const toggle = q('#draw-toggle').getBoundingClientRect();
+                const center = rail.left + rail.width / 2;
+                const colors = [...document.querySelectorAll('#tool-colors [data-color]')]
+                    .map(el => el.getBoundingClientRect());
+                return rail.right <= viewer.left && rail.width === 44 &&
+                    Math.abs(toggle.left + toggle.width / 2 - center) < 1 &&
+                    toggle.bottom <= rail.top && colors.length === 4 &&
+                    colors.every((r,i) => Math.abs(r.left + r.width / 2 - center) < 1 &&
+                        (!i || r.top >= colors[i-1].bottom)) &&
+                    q('#reader-head').contains(q('#page-capsule')) &&
+                    q('#reader-head').getBoundingClientRect().bottom <= viewer.top &&
+                    q('[data-tool=pen] svg').getBoundingClientRect().width > 0;
+            })()"""), width)
+            if width <= 960:
+                continue
+            cdp.eval("q('[data-tool=pen] svg').dispatchEvent(new MouseEvent('click',{bubbles:true}))")
+            _wait_until(cdp, "q('#viewer').classList.contains('tool-pen')")
+            before = cdp.eval("q('#viewer').clientWidth")
+            pos = cdp.eval("""(() => {
+                const r = q('#draw-toggle').getBoundingClientRect();
+                return {x:r.left+r.width/2, y:r.top+r.height/2};
+            })()""")
+            def click_toggle():
+                for event in ("mousePressed", "mouseReleased"):
+                    cdp.send("Input.dispatchMouseEvent", dict(type=event, button="left", clickCount=1, **pos))
+            click_toggle()
+            _wait_until(cdp, f"q('#viewer').clientWidth > {before}")
+            click_toggle()
+            _wait_until(cdp, "q('#draw-toolbar').offsetWidth === 44")
+        cdp.eval("q('#split-toggle').click()")
+        _wait_until(cdp, "q('#split-pages img')?.naturalWidth > 0")
+        self.assertTrue(cdp.eval("""q('#reader-head').getBoundingClientRect().right <=
+            q('#split-head').getBoundingClientRect().left && q('#split-head').contains(q('#split-page'))"""))
+        self.assertFalse(cdp.js_errors)
+
     def test_compact_topbar_responsive_and_drawer(self):
         cdp = self._start_session()
         self._wait_ready(cdp)

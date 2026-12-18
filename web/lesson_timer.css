@@ -1,6 +1,6 @@
 /* Lesson timer — compact floating panel.
  * Self-contained: mounted by web/lesson_timer.js into a wrapper inside
- * #workspace-panes. All rules are scoped to .lt-* so nothing else is styled.
+ * #reader-surface. All rules are scoped to .lt-* so nothing else is styled.
  * Fits a 390px-wide viewport without horizontal overflow. */
 
 .lt-host {
