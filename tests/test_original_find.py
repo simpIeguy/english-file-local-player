@@ -121,10 +121,11 @@ class OriginalFindTests(unittest.TestCase):
             _wait_until(cdp, _FIND_VISIBLE)
             self._assert_no_horizontal_overflow(cdp, f"find open {width}")
 
-            cdp.eval("""window.__sc.queue.push(
-                {body: {hits: [], text_pages: 0, next: null}},
-                {body: {hits: [], text_pages: 0, next: null}},
-                {body: {hits: [], restricted: true, next: null}})""")
+            cdp.eval("""window.__sc.queue.push({body:{books:{
+                sb:{hits:[], text_pages:0},
+                wb:{hits:[], text_pages:0},
+                tg:{hits:[], restricted:true}
+            }}})""")
             cdp.eval("document.querySelector('#level-search .ls-input').focus()")
             cdp.send("Input.insertText", {"text": _UNIQUE_WORD})
             cdp.eval("document.querySelector('#level-search .ls-submit').click()")

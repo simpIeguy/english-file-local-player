@@ -483,6 +483,9 @@ async function loadLevel(levelId) {
 
   audioById = new Map((manifest.audio || []).map((a) => [a.id, a]));
   videoById = new Map((manifest.video || []).map((v) => [v.id, v]));
+  for (const v of manifest.video || []) {
+    if (v.subtitle_edition) videoById.set(v.subtitle_edition.id, v.subtitle_edition);
+  }
   if (!manifest.books || !manifest.books[state.book]) {
     const avail = Object.keys(manifest.books || {}).find((k) => manifest.books[k]);
     state.book = avail || "sb";
@@ -2142,6 +2145,18 @@ function renderVideoPanel() {
     const play = () => openVideo(v, card.querySelector("details")?.open === true);
     on(open, "click", (e) => { e.stopPropagation(); play(); });
     btns.appendChild(open);
+
+    if (v.subtitle_edition) {
+      const edition = document.createElement("button");
+      edition.className = "mini";
+      edition.textContent = "CC edition";
+      edition.title = "Open the separate video with built-in subtitles";
+      on(edition, "click", (e) => {
+        e.stopPropagation();
+        openVideo(v.subtitle_edition);
+      });
+      btns.appendChild(edition);
+    }
 
     const pin = document.createElement("button");
     pin.className = "pin-btn";

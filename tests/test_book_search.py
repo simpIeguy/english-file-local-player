@@ -67,6 +67,47 @@ class BookSearchTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_level_search_cache_lock_and_replacement(self):
+        self._run_test(r"""
+import os
+from pathlib import Path
+from unittest.mock import patch
+import pymupdf
+from fastapi.testclient import TestClient
+from src import server, json_files, pdf_renderer
+
+root = Path(os.environ["EF_SOURCE_ROOT"])
+def make(book, text, restricted=False):
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((50, 60), text)
+        opts = dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner",
+                    permissions=pymupdf.PDF_PERM_PRINT) if restricted else {}
+        doc.save(root / (book + ".pdf"), **opts)
+
+make("sb", "original phrase")
+make("tg", "teacher phrase")
+url = "/api/levels/fixture/search"
+with TestClient(server.app) as client:
+    def search():
+        response = client.post(url, json=dict(query="PHRASE", epoch=1))
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        return response.json()["books"]
+    assert client.post(url, json=dict(query="phrase", epoch=0)).status_code == 409
+    assert client.post(url, json=dict(query="  ", epoch=1)).status_code == 422
+    assert search()["tg"]["hits"][0]["page"] == 1
+    json_files._read_version.cache_clear()
+    with patch.object(pdf_renderer, "extract_book", side_effect=AssertionError):
+        assert "original" in search()["sb"]["hits"][0]["snippet"]
+        with patch.object(server, "get_teacher_lock", return_value=True), patch.object(server, "is_local_client", return_value=False):
+            assert set(search()) == {"sb"}
+    with patch.object(server, "get_teacher_lock", side_effect=[False, False, True]), patch.object(server, "is_local_client", return_value=False):
+        assert set(search()) == {"sb"}
+    make("sb", "different wording")
+    assert search()["sb"]["hits"] == []
+    make("sb", "hidden phrase", True)
+    assert search()["sb"] == dict(hits=[], restricted=True, text_pages=0)
+""")
+
     def test_batch_next_start_9(self):
         """10-page book: pages 1-8 then cursor 9, pages 9-10 then None."""
         code = r'''

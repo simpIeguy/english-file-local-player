@@ -29,7 +29,7 @@ class LessonPlanTests(unittest.TestCase):
                 "level_id": "planfix",
                 "books": {"sb": {"pages": 6}, "wb": {"pages": 4}, "tg": {"pages": 2}},
                 "audio": [{"id": "track-a"}, {"id": "track-b"}],
-                "video": [{"id": "vid-1"}],
+                "video": [{"id": "vid-1", "subtitle_edition": {"id": "vid-1_subtitles"}}],
             },
         )
         (self.folder / "source").mkdir()
@@ -68,6 +68,7 @@ steps = [
     {"kind": "page", "book": "sb", "page": 3},
     {"kind": "audio", "id": "track-a"},
     {"kind": "video", "id": "vid-1"},
+    {"kind": "video", "id": "vid-1_subtitles"},
     {"kind": "question", "question": "What is the time?", "answer": "It is three o'clock."},
 ]
 

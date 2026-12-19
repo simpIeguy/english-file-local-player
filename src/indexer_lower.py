@@ -462,10 +462,10 @@ def scan_audio_book(directory, book, regex, lmap, stray_re=None):
     if not os.path.isdir(directory):
         return entries, unmatched, 0
     disk = 0
-    for f in sorted(os.listdir(directory)):
+    for original, f in _idx().media_files(directory):
         if not f.lower().endswith(".mp3"):
             continue
-        stem = f[:-4]
+        stem = original[:-4]
         if stray_re and stray_re.search(stem):
             continue  # handled as a routed Workbook file
         disk += 1
@@ -502,11 +502,11 @@ def scan_audio_seq(directory, book, seq_re):
     if not os.path.isdir(directory):
         return entries, unmatched, 0
     disk = 0
-    for f in sorted(os.listdir(directory)):
+    for original, f in _idx().media_files(directory):
         if not f.lower().endswith(".mp3"):
             continue
         disk += 1
-        m = seq_re.search(f[:-4])
+        m = seq_re.search(original[:-4])
         if not m:
             unmatched.append((f, "filename pattern not recognized"))
             continue
@@ -621,8 +621,12 @@ def _enrich_audio_from_cpt(level_dir, book, entries, toc_map):
     vtt_paths, audio_sub_map, audio_page_map = _load_cpt_extras(level_dir, book)
     if not (vtt_paths or audio_page_map):
         return
+    aliases = {}
     for entry in entries:
-        stem = os.path.splitext(os.path.basename(entry["rel_path"]))[0].casefold()
+        folder, name = os.path.split(entry["rel_path"])
+        if folder not in aliases:
+            aliases[folder] = _idx().media_names(os.path.join(level_dir, "Audio", os.path.basename(folder)))
+        stem = os.path.splitext(aliases[folder].get(name, name))[0].casefold()
         if not entry.get("unit_id"):
             page_num = audio_page_map.get(stem)
             if page_num is not None:
@@ -743,6 +747,19 @@ def classify_pe_video(entry):
     return entry
 
 
+def _group_intermediate_editions(entries):
+    # These editions share audio but differ visually. Keep the original media
+    # records (including IDs and their own tracks) for saved pins and plans.
+    by_id = {entry["id"]: entry for entry in entries}
+    for primary, variant in (
+        ("ef5e_int_2b_1b_listening", "ef5e_int_2b_1_listening_subtitles"),
+        ("ef5e_int_2b_2a_grammar", "ef5e_int_2b_2_grammar_subtitles"),
+    ):
+        if primary in by_id and variant in by_id:
+            by_id[primary]["subtitle_edition"] = by_id[variant]
+            entries.remove(by_id[variant])
+
+
 def index_video_lower(level_dir):
     """``indexer.index_video`` + Practical English binding for the lower levels."""
     idx = _idx()
@@ -833,10 +850,10 @@ def build_level(meta, source_root=None):
     if stray_re:
         sb_dir = os.path.join(level_dir, "Audio", "SB Audio")
         seen = {e["label"] for e in wb_audio}
-        for f in (sorted(os.listdir(sb_dir)) if os.path.isdir(sb_dir) else []):
+        for original, f in (idx.media_files(sb_dir) if os.path.isdir(sb_dir) else []):
             if not f.lower().endswith(".mp3"):
                 continue
-            m = stray_re.search(f[:-4])
+            m = stray_re.search(original[:-4])
             if not m:
                 continue
             file_num, track_num = int(m.group(1)), int(m.group(2))
@@ -863,6 +880,9 @@ def build_level(meta, source_root=None):
     # ---- video ------------------------------------------------------------
     video, vid_disk, vid_records, vid_pairs, vid_without = index_video_lower(level_dir)
     _enrich_video_from_cpt(level_dir, video)
+    _group_intermediate_editions(video)
+    vid_records = len(video)
+    vid_without = [entry for entry in video if entry["unit_id"] is None]
 
     # ---- answer keys ------------------------------------------------------
     wb_key_file = find_wb_key(level_dir)

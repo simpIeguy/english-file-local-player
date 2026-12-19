@@ -129,7 +129,7 @@ class SearchCancellationTests(unittest.TestCase):
         )
         self.assertEqual(
             cdp.eval("document.querySelectorAll('#level-search .ls-result').length"), 12)
-        self.assertEqual(cdp.eval("window.__sc.started"), 4)
+        self.assertEqual(cdp.eval("window.__sc.started"), 2)
         self.assertEqual(cdp.eval("window.__sc.aborted"), 1)
         cdp.drain(0.3)
         self.assertEqual(cdp.js_errors, [], f"JS errors: {cdp.js_errors}")
@@ -145,11 +145,11 @@ class SearchCancellationTests(unittest.TestCase):
                 "width": width, "height": 720, "deviceScaleFactor": 1, "mobile": False,
             })
             self._open_find(cdp)
-            cdp.eval("""window.__sc.queue.push(
-                {body:{hits:[],text_pages:1,next:3}},
-                {body:{hits:[],text_pages:1,next:null}},
-                {body:{hits:[],text_pages:0,next:null}},
-                {body:{hits:[],restricted:true,next:null}})""")
+            cdp.eval("""window.__sc.queue.push({body:{books:{
+                sb:{hits:[], text_pages:2},
+                wb:{hits:[], text_pages:0},
+                tg:{hits:[], restricted:true}
+            }}})""")
             self._type_and_submit(cdp, "unmatched")
             _wait_until(cdp, "document.querySelector('.ls-status').textContent.includes('PDF restricts copying')")
             msg = cdp.eval("document.querySelector('.ls-status').textContent")
@@ -169,19 +169,10 @@ class SearchCancellationTests(unittest.TestCase):
 
         self._install(cdp, delay_ms=0)
         cdp.eval("""(() => {
-            window.__sc.queue.push({body: {hits: [{page: 1, snippet: 'Synthetic hit'}],
-                                          next: null}});
             window.__sc.queue.push({status: 409, hold: true});
         })()""")
-
         self._type_and_submit(cdp, "Line A")
-        # The first book answers with one hit; the next POST is held open.
-        _wait_until(cdp, "document.querySelectorAll('#level-search .ls-result').length === 1")
-        self.assertEqual(cdp.eval("window.__sc.started"), 2)
-        self.assertEqual(
-            cdp.eval("document.querySelector('#level-search .ls-status').textContent.trim()"),
-            "Searching\u2026 1 result")
-
+        _wait_until(cdp, "window.__sc.started === 1")
         cdp.eval("window.__sc.release()")
         _wait_until(cdp, _LIBRARY_CHANGED)
         # The already-rendered hit is gone: no stale clickable rows remain.
@@ -190,7 +181,7 @@ class SearchCancellationTests(unittest.TestCase):
         cdp.drain(0.3)
         self.assertEqual(cdp.js_errors, [], f"JS errors: {cdp.js_errors}")
         self.assertEqual(cdp.failed_reqs, [], f"Failed reqs: {cdp.failed_reqs}")
-        print("  [Find 409] 1 hit shown, then cleared on 'Library changed'")
+        print("  [Find 409] Level results discarded on 'Library changed'")
 
 
 if __name__ == "__main__":

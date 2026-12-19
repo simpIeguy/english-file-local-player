@@ -320,6 +320,41 @@ def cache_info() -> dict:
         }
 
 
+def _prose_columns(lines):
+    """Find sustained prose columns when OCR noise interrupts an otherwise clear gutter."""
+    if len(lines) < 40:
+        return None
+    body = [line["box"] for line in lines if line["angle"] == 0 and
+            len(line["text"]) >= 16 and line["box"][2] - line["box"][0] >= .20]
+    if len(body) < max(36, len(lines) * .46):
+        return None
+    # Short cells, sparse exercises and pages with a different layout in each
+    # section should keep their existing XY-cut ordering.
+    starts = sorted(b[0] for b in body)
+    anchors = []
+    while starts:
+        cluster = [x for x in starts if x <= starts[0] + .035]
+        if len(cluster) >= 13:
+            anchors.append(cluster[len(cluster) // 2])
+        starts = starts[len(cluster):]
+    if len(anchors) not in (2, 3) or anchors[0] > .2:
+        return None
+    cuts = []
+    for left, right in zip(anchors, anchors[1:]):
+        if right - left < .23:
+            return None
+        cut = min((right - i / 1000 for i in range(8, 41, 2)),
+                  key=lambda x: sum(a < x < b for a, _, b, _ in body))
+        if sum(a < cut < b for a, _, b, _ in body) > len(body) * .04:
+            return None
+        cuts.append(cut)
+    for start, end in zip([0, *cuts], [*cuts, 1]):
+        group = [b for b in body if start <= b[0] < end and b[2] <= end + .005]
+        if len(group) < 13 or max(b[3] for b in group) - min(b[1] for b in group) < .35:
+            return None
+    return cuts
+
+
 def _sort_lines_reading_order(lines: list[dict]) -> list[dict]:
     """Order normalized-box lines cleanly across multi-column layouts via recursive XY-cut."""
     if len(lines) <= 1:
@@ -365,52 +400,98 @@ def _sort_lines_reading_order(lines: list[dict]) -> list[dict]:
 
         return sorted(items, key=lambda it: (round(it["box"][1], 3), it["box"][0]))
 
-    return _xy_cut(lines)
+    ordered = _xy_cut(lines)
+    cuts = _prose_columns(lines)
+    if not cuts:
+        return ordered
+    # Require evidence of row-wise interleaving before changing an existing order.
+    flow = [(sum(x > cut for cut in cuts), y) for line in ordered
+            for x, y, end, _ in [line["box"]] if end - x >= .2 and len(line["text"]) >= 16]
+    if sum(a != b and abs(y - z) < .045 for (a, y), (b, z) in zip(flow, flow[1:])) < 15:
+        return ordered
+    columns = [[] for _ in range(len(cuts) + 1)]
+    result = []
+    for line in sorted(lines, key=lambda it: (it["box"][1], it["box"][0])):
+        x, _, end, _ = line["box"]
+        if any(x + .04 < cut < end - .04 for cut in cuts):
+            for column in columns:
+                result.extend(_xy_cut(column))
+                column.clear()
+            result.append(line)
+        else:
+            columns[sum((x + end) / 2 > cut for cut in cuts)].append(line)
+    for column in columns:
+        result.extend(_xy_cut(column))
+    return result
 
 
 def page_text(abs_path, page_num: int) -> dict:
     """Return copyable text in normalized rendered-page coordinates."""
     with _DOC_LOCK:
         doc = _get_doc(_doc_key(abs_path))
-        if not 1 <= page_num <= doc.page_count:
-            raise ValueError(f"page_num {page_num} out of range (1..{doc.page_count})")
-        if not doc.permissions & pymupdf.PDF_PERM_COPY:
-            return {"status": "restricted", "lines": []}
-        page = doc.load_page(page_num - 1)
-        bounds = page.rect
-        extracted = []
-        for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
-            for line in block.get("lines", ()):
-                text = "".join(span["text"] for span in line["spans"])
-                if not text.strip():
-                    continue
-                box = pymupdf.Rect(line["bbox"])
-                direction = line["dir"]
-                if extracted and direction == (1, 0) and extracted[-1][2] == direction:
-                    old_text, old_box, _ = extracted[-1]
-                    height = min(box.height, old_box.height)
-                    overlap = min(box.y1, old_box.y1) - max(box.y0, old_box.y0)
-                    gap = box.x0 - old_box.x1
-                    # The OCR layer may expose adjacent words as separate lines.
-                    if height > 0 and overlap >= .7 * height and -.15 * height <= gap <= .85 * height:
-                        extracted[-1] = (old_text.rstrip() + " " + text.lstrip(),
-                                         old_box | box, direction)
-                        continue
-                extracted.append((text, box, direction))
-        lines = []
-        for text, raw_box, (dx, dy) in extracted:
-            box = raw_box * page.rotation_matrix & bounds
-            if box.is_empty:
+        return _page_text(doc, page_num)
+
+
+def extract_book(path):
+    """Use a fresh handle after replacement; release the renderer lock between pages."""
+    with _DOC_LOCK:
+        doc = pymupdf.open(str(path))
+    try:
+        with _DOC_LOCK:
+            if not doc.permissions & pymupdf.PDF_PERM_COPY:
+                return []
+            count = doc.page_count
+        result = []
+        for number in range(1, count + 1):
+            with _DOC_LOCK:
+                data = _page_text(doc, number)
+            result.append(" ".join(" ".join(line["text"] for line in data["lines"]).split()))
+        return result
+    finally:
+        with _DOC_LOCK:
+            doc.close()
+
+
+def _page_text(doc, page_num):
+    if not 1 <= page_num <= doc.page_count:
+        raise ValueError(f"page_num {page_num} out of range (1..{doc.page_count})")
+    if not doc.permissions & pymupdf.PDF_PERM_COPY:
+        return {"status": "restricted", "lines": []}
+    page = doc.load_page(page_num - 1)
+    bounds = page.rect
+    extracted = []
+    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
+        for line in block.get("lines", ()):
+            text = "".join(span["text"] for span in line["spans"])
+            if not text.strip():
                 continue
-            angle = round((degrees(atan2(dy, dx)) + page.rotation) / 90) * 90 % 360
-            lines.append({
-                "text": text,
-                "angle": angle,
-                "box": [(x - bounds.x0) / bounds.width if i % 2 == 0
-                        else (x - bounds.y0) / bounds.height for i, x in enumerate(box)],
-            })
-        ordered = _sort_lines_reading_order(lines)
-        return {"status": "available" if ordered else "no_text", "lines": ordered}
+            box = pymupdf.Rect(line["bbox"])
+            direction = line["dir"]
+            if extracted and direction == (1, 0) and extracted[-1][2] == direction:
+                old_text, old_box, _ = extracted[-1]
+                height = min(box.height, old_box.height)
+                overlap = min(box.y1, old_box.y1) - max(box.y0, old_box.y0)
+                gap = box.x0 - old_box.x1
+                # The OCR layer may expose adjacent words as separate lines.
+                if height > 0 and overlap >= .7 * height and -.15 * height <= gap <= .85 * height:
+                    extracted[-1] = (old_text.rstrip() + " " + text.lstrip(),
+                                     old_box | box, direction)
+                    continue
+            extracted.append((text, box, direction))
+    lines = []
+    for text, raw_box, (dx, dy) in extracted:
+        box = raw_box * page.rotation_matrix & bounds
+        if box.is_empty:
+            continue
+        angle = round((degrees(atan2(dy, dx)) + page.rotation) / 90) * 90 % 360
+        lines.append({
+            "text": text,
+            "angle": angle,
+            "box": [(x - bounds.x0) / bounds.width if i % 2 == 0
+                    else (x - bounds.y0) / bounds.height for i, x in enumerate(box)],
+        })
+    ordered = _sort_lines_reading_order(lines)
+    return {"status": "available" if ordered else "no_text", "lines": ordered}
 
 
 def search_text(abs_path, page_num: int) -> str | None:

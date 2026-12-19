@@ -20,8 +20,10 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 
 try:
+    from . import book_search
     from .json_files import write_json
 except ImportError:  # standalone scripts
+    import book_search
     from json_files import write_json
 
 
@@ -336,6 +338,35 @@ def find_one(directory, suffix):
     return None
 
 
+MEDIA_NAMES = "player-names.json"
+
+
+def media_names(directory):
+    """Return original identifiers keyed by real filenames. Never open an alias."""
+    path = Path(directory) / MEDIA_NAMES
+    if not path.exists():
+        return {}
+    if path.resolve().parent != path.parent.resolve() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+        raise ValueError(f"Invalid {MEDIA_NAMES}")
+    names = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(names, dict):
+        raise ValueError(f"Invalid {MEDIA_NAMES}")
+    for actual, original in names.items():
+        if (not isinstance(original, str) or re.search(r"[\\/:\x00-\x1f]", actual + original)
+                or Path(actual).suffix.lower() not in {".mp3", ".mp4", ".vtt"}
+                or Path(actual).suffix.lower() != Path(original).suffix.lower()):
+            raise ValueError(f"Invalid filename in {MEDIA_NAMES}")
+    return names
+
+
+def media_files(directory):
+    names = media_names(directory)
+    pairs = sorted((names.get(f, f), f) for f in os.listdir(directory))
+    if names and len({key.casefold() for key, _ in pairs}) != len(pairs):
+        raise ValueError(f"Ambiguous names in {MEDIA_NAMES}")
+    return pairs
+
+
 def index_audio(level_dir, sub, book, parsed, orphan):
     d = os.path.join(level_dir, "Audio", sub)
     lmap = label_map_of(parsed, orphan)
@@ -345,11 +376,11 @@ def index_audio(level_dir, sub, book, parsed, orphan):
         return entries, unmatched, 0
 
     disk = 0
-    for f in sorted(os.listdir(d)):
+    for original, f in media_files(d):
         if not f.lower().endswith(".mp3"):
             continue
         disk += 1
-        stem = f[:-4]
+        stem = original[:-4]
         m = AUDIO_RE.search(stem)
         if not m:
             unmatched.append((f, "filename pattern not recognized"))
@@ -475,19 +506,19 @@ def index_video(level_dir):
         return entries, 0, 0, 0, []
 
     root = os.path.dirname(os.path.abspath(level_dir))
-    names = sorted(os.listdir(d))
-    files = [f for f in names if f.lower().endswith(".mp4")]
+    names = media_files(d)
+    files = [(key, f) for key, f in names if f.lower().endswith(".mp4")]
     vtt_by_stem = {}
-    for f in names:
+    for key, f in names:
         if not f.lower().endswith(".vtt"):
             continue
         path = os.path.join(d, f)
         if is_webvtt_source(path, root):
-            vtt_by_stem[os.path.splitext(f)[0].casefold()] = path
+            vtt_by_stem[os.path.splitext(key)[0].casefold()] = path
 
     groups = OrderedDict()
-    for f in files:
-        stem = f[:-4]
+    for key, f in files:
+        stem = key[:-4]
         is_sub = stem.endswith("_sub")
         base = stem[:-4] if is_sub else stem
         g = groups.setdefault(base, {"rel": None, "sub": None})
@@ -503,7 +534,7 @@ def index_video(level_dir):
         sub = g["sub"] if g["rel"] else None
         vtt = vtt_by_stem.get(base.casefold())
         if vtt is None and g["sub"]:
-            sub_stem = os.path.splitext(os.path.basename(g["sub"]))[0]
+            sub_stem = base + "_sub"
             vtt = vtt_by_stem.get(sub_stem.casefold())
         entries.append(
             {
@@ -662,8 +693,10 @@ def enrich_video_from_scripts(level_dir, video_entries):
         if mm.group(3):
             n = int(mm.group(3))
             sub_l = (sub or "").lower()
-            if "(lead-in)" in sub_l:
+            if "(lead-in)" in sub_l or (sub_l.rstrip().endswith("(lead-") and body.lstrip().startswith("in)")):
                 suffix = "ce%d_lead_in" % n
+                if sub_l.rstrip().endswith("(lead-") and body.lstrip().startswith("in)"):
+                    body = re.sub(r"^\s*in\)\s*", "", body, count=1)
             elif "(part 1)" in sub_l:
                 suffix = "ce%d_part_1" % n
             elif "(part 2)" in sub_l:
@@ -676,11 +709,16 @@ def enrich_video_from_scripts(level_dir, video_entries):
                 suffix = "ce%d_conversation" % n
             elif "extract" in sub_l:
                 suffix = "ce%d_conversation_extracts" % n
+                if "conversation" not in sub_l and not any(
+                    v["id"].rstrip("_").endswith("_ce%d_interview_extracts" % n) and v.get("transcript")
+                    for v in video_entries
+                ):
+                    suffix = "ce%d_interview_extracts" % n
             else:
                 suffix = None
             if suffix:
                 for entry in video_entries:
-                    if entry["id"].endswith("_" + suffix):
+                    if entry["id"].rstrip("_").endswith("_" + suffix):
                         entry["transcript"] = body
                         used_sec.add(si)
         elif mm.group(4):
@@ -702,7 +740,7 @@ def enrich_video_from_scripts(level_dir, video_entries):
         main_l = main.lower()
         sub_l = (sub or "").lower()
         unit_vids = [v for v in video_entries if v.get("unit_id") == uid]
-        if "conversation" in sub_l:
+        if "conversation" in sub_l and "pronunciation" not in main_l:
             is_ext = "extract" in sub_l
             cands = [
                 v
@@ -730,16 +768,40 @@ def enrich_video_from_scripts(level_dir, video_entries):
                 cands[0]["transcript"] = body
             continue
 
+        def _entry_size(entry):
+            try:
+                return os.path.getsize(os.path.join(os.path.dirname(os.path.abspath(level_dir)), entry["rel_path"]))
+            except OSError:
+                return 0
+
         pick = []
+        free = [v for v in cands if not v.get("transcript")]
+        pair_ab = [v for v in cands if v["id"].endswith(("_a", "_b"))]
         if "part 1" in sub_l or "questions" in sub_l:
-            pick = [v for v in cands if v["id"].endswith("_a") and not v.get("transcript")]
-        elif "part 2" in sub_l or "conversations" in sub_l or "extract" in sub_l:
-            pick = [v for v in cands if v["id"].endswith("_b") and not v.get("transcript")]
+            pick = [v for v in free if v["id"].endswith("_a")]
+        elif "part 2" in sub_l or "conversations" in sub_l:
+            pick = [v for v in free if v["id"].endswith("_b")]
+        elif "extract" in sub_l and len(pair_ab) == 2 and all(v in free for v in pair_ab):
+            # "(Extracts)" precedes the full clip on some levels and follows it on others;
+            # prefer the smaller clip when sizes clearly differ, otherwise keep legacy "_b".
+            s0, s1 = _entry_size(pair_ab[0]), _entry_size(pair_ab[1])
+            if s0 and s1 and max(s0, s1) >= 1.3 * min(s0, s1):
+                pick = [pair_ab[0] if s0 < s1 else pair_ab[1]]
+            else:
+                pick = [v for v in free if v["id"].endswith("_b")]
+        elif "extract" in sub_l:
+            pick = [v for v in free if v["id"].endswith("_b")]
+        elif (not sub_l or "(" not in sub_l) and len(pair_ab) == 2 and all(v in free for v in pair_ab):
+            # Single/base full section: prefer the larger clip when sizes clearly differ.
+            s0, s1 = _entry_size(pair_ab[0]), _entry_size(pair_ab[1])
+            if s0 and s1 and max(s0, s1) >= 1.3 * min(s0, s1):
+                pick = [pair_ab[0] if s0 > s1 else pair_ab[1]]
+            else:
+                pick = [v for v in free if v["id"].endswith("_a")]
         elif not sub_l or "(" not in sub_l:
-            # Base section after an already-matched "(Extracts)" goes to "_a" if free
-            pick = [v for v in cands if v["id"].endswith("_a") and not v.get("transcript")]
+            pick = [v for v in free if v["id"].endswith("_a")]
         if not pick:
-            pick = [v for v in cands if not v.get("transcript")]
+            pick = free
         if pick:
             pick[0]["transcript"] = body
 
@@ -1556,6 +1618,11 @@ def index_all_levels(source_root, progress_cb=None, only_level_id=None, *, final
                     progress_cb(step, total, name, "indexing")
                 manifest, _stats = builder(meta, root)
                 _write_manifest(manifest, manifests_dir=staging_dir)
+                for book, info in manifest["books"].items():
+                    if info and info.get("rel_path"):
+                        pdf = (Path(root) / info["rel_path"]).resolve(strict=True)
+                        pdf.relative_to(Path(root).resolve())
+                        book_search.pages(target_dir.parent / "search", meta["level_id"], book, pdf)
                 indexed.append(
                     {
                         "level_id": meta["level_id"],

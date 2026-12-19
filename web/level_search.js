@@ -338,83 +338,43 @@ export function createLevelSearch(root, options) {
     let changed = false;
 
     const books = searchableBooks();
-    searchBooks:
-    for (let b = 0; b < books.length; b += 1) {
-      const book = books[b];
-      if (signal.aborted || truncated) break;
-      let start = 1;
-      let textPages = 0;
-      let counted = true;
-      while (start != null) {
-        if (signal.aborted || truncated) break;
-
-        const url =
-          "/api/levels/" + encodeURIComponent(levelId) +
-          "/books/" + encodeURIComponent(book) + "/search";
-        let response;
-        try {
-          response = await apiFetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query: query, start: start, epoch: epoch }),
-            signal: signal,
-          });
-        } catch (err) {
-          if (signal.aborted || (err && err.name === "AbortError")) return;
-          failed = true;
-          break searchBooks;
-        }
+    if (!truncated && books.length) {
+      try {
+        const response = await apiFetch("/api/levels/" + encodeURIComponent(levelId) + "/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, epoch }),
+          signal,
+        });
         if (signal.aborted) return;
-
-        if (response.status === 409) {
-          changed = true;
-          break searchBooks;
-        }
-        if (response.status === 403) break; // book locked or hidden: skip it
-        if (!response.ok) {
-          failed = true;
-          break searchBooks;
-        }
-
-        let data;
-        try {
-          data = await response.json();
-        } catch (err) {
+        if (response.status === 409) changed = true;
+        else if (!response.ok) failed = true;
+        else {
+          const data = await response.json();
           if (signal.aborted) return;
-          failed = true;
-          break searchBooks;
-        }
-        if (signal.aborted) return;
-
-        const label = book.toUpperCase();
-        if (data.restricted) {
-          coverage.push(label + " — PDF restricts copying");
-        } else {
-          counted = counted && Number.isInteger(data.text_pages);
-          if (counted) textPages += data.text_pages;
-          const total = manifest.books[book].pages;
-          if (counted && data.next == null && textPages < total) {
-            coverage.push(label + (textPages ? " — searchable text on " + textPages + "/" + total + " pages" : " — no searchable text"));
+          for (const book of books) {
+            const result = data.books[book];
+            if (!result) continue;
+            const label = book.toUpperCase();
+            const count = result.text_pages;
+            const total = manifest.books[book].pages;
+            if (result.restricted) coverage.push(label + " — PDF restricts copying");
+            else if (count < total) {
+              coverage.push(label + (count ? " — searchable text on " + count + "/" + total + " pages" : " — no searchable text"));
+            }
+            for (const hit of result.hits) {
+              if (items.length >= MAX_RESULTS) {
+                truncated = true;
+                break;
+              }
+              items.push({ type: "page", book, page: Number(hit.page), snippet: String(hit.snippet || "") });
+            }
           }
+          appendPending();
         }
-        const hits = (data && data.hits) || [];
-        for (let h = 0; h < hits.length; h += 1) {
-          if (items.length >= MAX_RESULTS) {
-            truncated = true;
-            break;
-          }
-          items.push({
-            type: "page",
-            book: book,
-            page: Number(hits[h].page),
-            snippet: String(hits[h].snippet || ""),
-          });
-        }
-        appendPending();
-        progressStatus();
-
-        const next = data && data.next != null ? Number(data.next) : null;
-        start = data.restricted || next == null || !(next > start) ? null : next;
+      } catch (err) {
+        if (signal.aborted || err?.name === "AbortError") return;
+        failed = true;
       }
     }
 

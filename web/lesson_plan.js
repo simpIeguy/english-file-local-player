@@ -340,6 +340,9 @@ export function createLessonPlan(root, options) {
     busy = false;
     audioMap = new Map((manifest.audio || []).map((a) => [a.id, a]));
     videoMap = new Map((manifest.video || []).map((v) => [v.id, v]));
+    for (const v of manifest.video || []) {
+      if (v.subtitle_edition) videoMap.set(v.subtitle_edition.id, v.subtitle_edition);
+    }
     draftKey = JSON.stringify([getApiProfile(), manifest.level_id]);
     const draft = drafts.get(draftKey);
     qInput.value = draft?.question ?? "";

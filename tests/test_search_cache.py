@@ -32,6 +32,19 @@ from src import pdf_renderer
 
 
 class SearchTextCacheTests(unittest.TestCase):
+    def test_tight_gutters_and_short_table_cells(self):
+        def line(x, y, width, text):
+            return {"box": [x, y, x + width, y + .014], "angle": 0, "text": text}
+
+        rows = [[line(x, .12 + i * .025, .28, f"Long example sentence {i} {x}")
+                 for x in (.06, .36, .66)] for i in range(24)]
+        header = line(.05, .02, .90, "Wide heading")
+        ordered = pdf_renderer._sort_lines_reading_order([header] + sum(rows, []))
+        self.assertEqual(ordered, [header] + [cell for col in zip(*rows) for cell in col])
+        cells = [line(x, .12 + i * .025, .28, str(i))
+                 for i in range(24) for x in (.06, .36, .66)]
+        self.assertEqual(pdf_renderer._sort_lines_reading_order(cells), cells)
+
     def setUp(self):
         cache = Path(__file__).resolve().parents[1] / "build_cache"
         cache.mkdir(exist_ok=True)

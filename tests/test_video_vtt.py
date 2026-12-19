@@ -34,6 +34,28 @@ class VideoVttTests(unittest.TestCase):
         (level / "Video").mkdir(parents=True)
         return level
 
+    def test_separate_intermediate_editions_keep_original_tracks(self):
+        level = self._level("04. Intermediate")
+        for stem, edition in (
+            ("ef5e_int_2b_1b_listening", "ef5e_int_2b_1_listening_subtitles"),
+            ("ef5e_int_2b_2a_grammar", "ef5e_int_2b_2_grammar_subtitles"),
+        ):
+            for name in (stem, edition):
+                (level / "Video" / (name + ".mp4")).touch()
+                _write_vtt(level / "Video" / (name + ".vtt"))
+        entries = indexer_lower.index_video_lower(level)[0]
+        indexer_lower._group_intermediate_editions(entries)
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            alt = entry["subtitle_edition"]
+            self.assertTrue(alt["id"].endswith("_subtitles"))
+            for item in (entry, alt):
+                self.assertEqual(Path(item["rel_path"]).stem, item["id"])
+                self.assertEqual(Path(item["sub_vtt_rel_path"]).stem, item["id"])
+            standalone = [alt]
+            indexer_lower._group_intermediate_editions(standalone)
+            self.assertEqual(standalone, [alt])
+
     def test_adjacent_vtt_keeps_ids_and_sub_pair(self):
         level = self._level("05. Intermediate Plus")
         video = level / "Video"

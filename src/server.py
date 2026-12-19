@@ -54,7 +54,7 @@ try:  # works with `python -m uvicorn src.server:app`
         set_teacher_lock,
     )
     from .textutil import clean_readable_text
-    from . import db, pdf_renderer
+    from . import book_search, db, pdf_renderer
 except ImportError:  # pragma: no cover - fallback for direct execution
     from config import (  # type: ignore
         APP_VERSION,
@@ -77,6 +77,7 @@ except ImportError:  # pragma: no cover - fallback for direct execution
     )
     from textutil import clean_readable_text  # type: ignore
     import db  # type: ignore
+    import book_search
     import pdf_renderer  # type: ignore
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -755,7 +756,11 @@ def put_plan(level_id: str, request: Request, body: PlanBody):
             if step.page > (info.get("pages") or 0):
                 unavailable = "Page unavailable"
         elif isinstance(step, PlanMedia):
-            if not any(item.get("id") == step.id for item in manifest.get(step.kind, [])):
+            if not any(
+                item.get("id") == step.id
+                or (step.kind == "video" and item.get("subtitle_edition", {}).get("id") == step.id)
+                for item in manifest.get(step.kind, [])
+            ):
                 unavailable = "Media unavailable"
         elif not step.question.strip():
             raise HTTPException(422, "Enter a question")
@@ -810,10 +815,48 @@ def delete_word(word_id: str, request: Request, base_revision: int = Query(ge=1,
     return {"ok": True}
 
 
-class BookSearchBody(BaseModel):
+class LevelSearchBody(BaseModel):
     query: str = Field(min_length=1, max_length=160)
-    start: int = Field(ge=1)
     epoch: int
+
+
+@app.post("/api/levels/{level_id}/search")
+def search_level(level_id: str, body: LevelSearchBody, request: Request):
+    needle = " ".join(body.query.split()).casefold()
+    if not needle:
+        raise HTTPException(422, "Enter search text")
+    with _index_lock:
+        if body.epoch != _index_state["epoch"]:
+            raise HTTPException(409, "Library changed")
+        books = _load_manifest(level_id)["books"]
+        paths = {}
+        for book in ("sb", "wb", "tg"):
+            if not books.get(book):
+                continue
+            if book == "tg" and get_teacher_lock() and not is_local_client(request):
+                continue
+            paths[book] = _book_page_path(level_id, book, request)
+    result = {}
+    stamps = {}
+    try:
+        for book, path in paths.items():
+            stamps[book], pages = book_search.pages(
+                _abs(MANIFESTS_DIR).parent / "search", level_id, book, path)
+            result[book] = book_search.search(pages, needle, 101)
+        with _index_lock:
+            if body.epoch != _index_state["epoch"] or any(
+                book_search.signature(path) != stamps[key] for key, path in paths.items()
+            ):
+                raise HTTPException(409, "Library changed")
+            if get_teacher_lock() and not is_local_client(request):
+                result.pop("tg", None)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(409, "Book unavailable. Refresh the library.") from exc
+    return JSONResponse({"books": result}, headers={"Cache-Control": "no-store"})
+
+
+class BookSearchBody(LevelSearchBody):
+    start: int = Field(ge=1)
 
 
 @app.post("/api/levels/{level_id}/books/{book}/search")
