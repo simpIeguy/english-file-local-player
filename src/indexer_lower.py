@@ -914,6 +914,16 @@ def build_level(meta, source_root=None):
         if _is_unit_id(uid):
             unit_ids.setdefault(uid, None)
 
+    sb_pages = (books.get("sb") or {}).get("pages") or 0
+    sb_offset = 0
+    try:
+        offsets_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "default_offsets.json")
+        if os.path.isfile(offsets_path):
+            with open(offsets_path, "r", encoding="utf-8") as fp:
+                sb_offset = int((json.load(fp).get(meta["level_id"]) or {}).get("sb") or 0)
+    except Exception:
+        sb_offset = 0
+
     units = []
     for uid in unit_ids:
         title = None
@@ -922,13 +932,19 @@ def build_level(meta, source_root=None):
         elif uid in wb_all and wb_all[uid].get("title"):
             title = wb_all[uid]["title"]
         info = tg_info.get(uid)
+        hint = info["hint"] if info else None
+        sb_start = sb_all.get(uid, {}).get("page")
+        if sb_start is None and isinstance(hint, int) and sb_pages:
+            cand = hint + sb_offset
+            if 1 <= cand <= sb_pages:
+                sb_start = cand
         units.append(
             {
                 "unit_id": uid,
                 "title": clean_readable_text(title) if title else None,
-                "sb_page_start": sb_all.get(uid, {}).get("page"),
+                "sb_page_start": sb_start,
                 "wb_page_start": wb_all.get(uid, {}).get("page"),
-                "sb_printed_page_hint": info["hint"] if info else None,
+                "sb_printed_page_hint": hint,
                 "tg_page_start": info["page"] if info else None,
                 "sb_answer_key": None,
                 "wb_answer_key": wb_map.get(uid),

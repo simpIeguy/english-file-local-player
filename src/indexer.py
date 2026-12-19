@@ -568,6 +568,13 @@ def _strip_paren_tag(title):
     return re.sub(r"\s*\([^)]*\)\s*$", "", title or "").strip().casefold()
 
 
+_MISSING_PDF_MAIN_HEADERS = {
+    ("6A", "An interview with Isata Kanneh-Mason"): "6B Listening",
+    ("9A", "What makes a city attractive?"): "9B Listening",
+    ("10A", "Giving presentations: a voice coach"): "10B Listening",
+}
+
+
 def parse_video_scripts_pdf(pdf_path):
     """Parse ``*_Video.pdf`` into ``[(main_heading, sub_heading, text)]`` blocks.
 
@@ -631,6 +638,18 @@ def parse_video_scripts_pdf(pdf_path):
             cur_sub = cur_sub + " " + txt
             i += 1
             continue
+
+        # Some publisher PDFs omit a main unit heading (e.g. 6B/9B/10B Listening in
+        # Upper-Intermediate), leaving only the bold subheading at the boundary.
+        if all_bold and sz < 15.0 and cur_main and cur_lines:
+            cur_mm = _VID_MAIN_RE.match(cur_main)
+            cur_uid = cur_mm.group(1).upper() if cur_mm and cur_mm.group(1) else None
+            inferred = _MISSING_PDF_MAIN_HEADERS.get((cur_uid, txt))
+            if inferred:
+                sections.append((cur_main, cur_sub, clean_readable_text("\n".join(cur_lines).strip())))
+                cur_main, cur_sub, cur_lines = inferred, txt, []
+                i += 1
+                continue
 
         is_sub = False
         if (
@@ -1622,6 +1641,8 @@ def index_all_levels(source_root, progress_cb=None, only_level_id=None, *, final
                     if info and info.get("rel_path"):
                         pdf = (Path(root) / info["rel_path"]).resolve(strict=True)
                         pdf.relative_to(Path(root).resolve())
+                        if progress_cb:
+                            progress_cb(step, total, name, "indexing search (%s)" % book.upper())
                         book_search.pages(target_dir.parent / "search", meta["level_id"], book, pdf)
                 indexed.append(
                     {

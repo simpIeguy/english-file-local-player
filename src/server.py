@@ -1675,7 +1675,10 @@ def _progress_cb(step, total, name, status):
         _index_state["current"] = step
         _index_state["total"] = total
         _index_state["level"] = name
-        _index_state["message"] = "Indexing %s (%d/%d)..." % (name, step, total)
+        if status and status.startswith("indexing search"):
+            _index_state["message"] = "Indexing %s (%d/%d) — %s..." % (name, step, total, status)
+        else:
+            _index_state["message"] = "Indexing %s (%d/%d)..." % (name, step, total)
 
 
 def _run_index(root: Path, only_level_id: str | None = None) -> None:

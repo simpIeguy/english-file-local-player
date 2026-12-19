@@ -343,6 +343,30 @@ with TestClient(app) as client:
             check=True,
         )
 
+    def test_missing_pdf_main_header_splits_sections(self):
+        import pymupdf
+
+        pdf_path = self.folder / "synthetic_Video.pdf"
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            # Main 6A heading (bold, >=15pt), body, then omitted 6B main heading
+            # represented only by the bold subheading (<15pt).
+            page.insert_text((50, 72), "6A Vocabulary", fontname="hebo", fontsize=16)
+            page.insert_text((50, 96), "Sleep", fontname="hebo", fontsize=11)
+            page.insert_text((50, 118), "First synthetic line.", fontname="helv", fontsize=10)
+            page.insert_text((50, 146), "An interview with Isata Kanneh-Mason", fontname="hebo", fontsize=10)
+            page.insert_text((50, 168), "Second synthetic line.", fontname="helv", fontsize=10)
+            doc.save(str(pdf_path))
+
+        sections = indexer.parse_video_scripts_pdf(str(pdf_path))
+        self.assertEqual(len(sections), 2)
+        self.assertEqual(sections[0][0], "6A Vocabulary")
+        self.assertIn("First synthetic line.", sections[0][2])
+        self.assertNotIn("Second synthetic line.", sections[0][2])
+        self.assertEqual(sections[1][0], "6B Listening")
+        self.assertEqual(sections[1][1], "An interview with Isata Kanneh-Mason")
+        self.assertIn("Second synthetic line.", sections[1][2])
+
 
 if __name__ == "__main__":
     unittest.main()
